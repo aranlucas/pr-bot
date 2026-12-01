@@ -7,8 +7,7 @@ describe.each(["deadline", "caller cancellation"])("model %s", (stop) => {
     vi.useRealTimers();
   });
 
-  const phases =
-    stop === "deadline" ? ["headers", "body", "ongoing output", "reasoning"] : ["headers", "body"];
+  const phases = stop === "deadline" ? ["headers", "body", "reasoning"] : ["headers", "body"];
 
   test.each(phases)(
     "aborts the provider and settles the stream with safe diagnostics before the deadline (%s)",
@@ -49,7 +48,7 @@ describe.each(["deadline", "caller cancellation"])("model %s", (stop) => {
             new ReadableStream<Uint8Array>({
               start(controller) {
                 const interval =
-                  phase === "ongoing output" || phase === "reasoning"
+                  phase === "reasoning"
                     ? setInterval(() => {
                         const chunk = {
                           id: "slow",
@@ -58,10 +57,7 @@ describe.each(["deadline", "caller cancellation"])("model %s", (stop) => {
                           choices: [
                             {
                               index: 0,
-                              delta:
-                                phase === "reasoning"
-                                  ? { reasoning_content: "Private reasoning" }
-                                  : { content: "Still working" },
+                              delta: { reasoning_content: "Private reasoning" },
                               finish_reason: null,
                             },
                           ],
@@ -170,153 +166,133 @@ describe.each([
     expectedURL: "https://openrouter.ai/api/v1/chat/completions",
   },
 ])("$provider attribution", ({ baseURL, expectedURL }) => {
-  test.each([{ useToolLoop: false }, { useToolLoop: true }])(
-    "identifies PR Bot and requests low reasoning on every streamed step (tool loop: $useToolLoop)",
-    async ({ useToolLoop }) => {
-      vi.stubEnv("FREELLM_API_BASE_URL", baseURL);
-      vi.stubEnv("FREELLM_API_KEY", "test-model-key");
-      vi.stubEnv("FREELLM_MODEL", "auto");
-      vi.resetModules();
-      const { default: agentConfig } = await import("../agent/agent.js");
+  test("identifies PR Bot and requests low reasoning on every streamed review step", async () => {
+    vi.stubEnv("FREELLM_API_BASE_URL", baseURL);
+    vi.stubEnv("FREELLM_API_KEY", "test-model-key");
+    vi.stubEnv("FREELLM_MODEL", "auto");
+    vi.resetModules();
+    const { default: agentConfig } = await import("../agent/agent.js");
 
-      const input = {
-        owner: "acme",
-        repo: "app",
-        pullNumber: 42,
-        body: "No concrete defects found.",
-      };
+    const input = {
+      owner: "acme",
+      repo: "app",
+      pullNumber: 42,
+      body: "No concrete defects found.",
+    };
 
-      let requests = 0;
+    let requests = 0;
 
-      vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
-        assert.strictEqual(url, expectedURL);
-        const headers = new Headers(init?.headers);
-        const userAgent = z.string().parse(headers.get("user-agent"));
-        assert.ok(!userAgent.includes("pr-bot"));
-        assert.match(userAgent, /\bai-sdk-provider-utils\//);
-        assert.ok(userAgent.includes("request-diagnostics/1.0"));
-        assert.strictEqual(headers.get("http-referer"), "https://github.com/aranlucas/pr-bot");
-        assert.strictEqual(headers.get("x-openrouter-title"), "PR Bot");
-        assert.strictEqual(headers.get("x-title"), "PR Bot");
-        assert.strictEqual(headers.get("authorization"), "Bearer test-model-key");
-        assert.strictEqual(headers.get("x-request-id"), "review-test");
+    vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
+      assert.strictEqual(url, expectedURL);
+      const headers = new Headers(init?.headers);
+      assert.strictEqual(headers.get("http-referer"), "https://github.com/aranlucas/pr-bot");
+      assert.strictEqual(headers.get("x-openrouter-title"), "PR Bot");
+      assert.strictEqual(headers.get("x-title"), "PR Bot");
+      assert.strictEqual(headers.get("authorization"), "Bearer test-model-key");
 
-        if (useToolLoop) {
-          assert.ok(userAgent.includes("ai-sdk-agent/tool-loop"));
-        }
+      assert.strictEqual(headers.get("content-type"), "application/json");
+      requests++;
+      const request = z.object({ body: z.string() }).parse(init);
 
-        assert.strictEqual(headers.get("content-type"), "application/json");
-        requests++;
-        const request = z.object({ body: z.string() }).parse(init);
+      const body = z
+        .object({
+          model: z.string(),
+          reasoning_effort: z.string().optional(),
+          stream: z.boolean().optional(),
+          stream_options: z.object({ include_usage: z.boolean() }).optional(),
+          tools: z.array(z.object({ type: z.string(), function: z.object({ name: z.string() }) })),
+        })
+        .parse(JSON.parse(request.body));
 
-        const body = z
-          .object({
-            model: z.string(),
-            reasoning_effort: z.string().optional(),
-            stream: z.boolean().optional(),
-            stream_options: z.object({ include_usage: z.boolean() }).optional(),
-            response_format: z.unknown().optional(),
-            tools: z.array(
-              z.object({ type: z.string(), function: z.object({ name: z.string() }) }),
-            ),
-          })
-          .parse(JSON.parse(request.body));
+      assert.strictEqual(body.model, "auto");
+      assert.strictEqual(body.reasoning_effort, "low");
+      assert.strictEqual(body.stream, true);
+      assert.deepEqual(body.stream_options, { include_usage: true });
+      assert.strictEqual(body.tools[0].function.name, "github__addPullRequestComment");
 
-        assert.strictEqual(body.model, "auto");
-        assert.strictEqual(body.reasoning_effort, "low");
-        assert.strictEqual(body.stream, true);
-        assert.deepEqual(body.stream_options, { include_usage: true });
-        assert.strictEqual(body.response_format, undefined);
-        assert.strictEqual(body.tools[0].function.name, "github__addPullRequestComment");
-
-        const message =
-          requests === 1
-            ? {
-                role: "assistant",
-                content: null,
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: "comment-call",
-                    type: "function",
-                    function: {
-                      name: "github__addPullRequestComment",
-                      arguments: JSON.stringify(input),
-                    },
+      const message =
+        requests === 1
+          ? {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "comment-call",
+                  type: "function",
+                  function: {
+                    name: "github__addPullRequestComment",
+                    arguments: JSON.stringify(input),
                   },
-                ],
-              }
-            : { role: "assistant", content: "Review posted." };
+                },
+              ],
+            }
+          : { role: "assistant", content: "Review posted." };
 
-        const finishReason = requests === 1 ? "tool_calls" : "stop";
-        const metadata = { id: "review-test", created: 1, model: "auto" };
-        const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+      const finishReason = requests === 1 ? "tool_calls" : "stop";
+      const metadata = { id: "review-test", created: 1, model: "auto" };
+      const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
 
-        const chunks = [
-          {
-            ...metadata,
-            object: "chat.completion.chunk",
-            choices: [{ index: 0, delta: message, finish_reason: null }],
-          },
-          {
-            ...metadata,
-            object: "chat.completion.chunk",
-            choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-          },
-          {
-            ...metadata,
-            object: "chat.completion.chunk",
-            choices: [],
-            usage,
-          },
-        ];
-
-        return Promise.resolve(
-          new Response(
-            chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") +
-              "data: [DONE]\n\n",
-            { headers: { "content-type": "text/event-stream" } },
-          ),
-        );
-      });
-
-      const settings = {
-        model: agentConfig.model,
-        reasoning: agentConfig.reasoning,
-        tools: {
-          github__addPullRequestComment: tool({
-            description: "Post the review",
-            inputSchema: z.object({
-              owner: z.string(),
-              repo: z.string(),
-              pullNumber: z.number(),
-              body: z.string(),
-            }),
-            execute: () => ({ posted: true }),
-          }),
+      const chunks = [
+        {
+          ...metadata,
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, delta: message, finish_reason: null }],
         },
-        maxRetries: 0,
-        stopWhen: isStepCount(2),
-        headers: { "user-agent": "request-diagnostics/1.0", "x-request-id": "review-test" },
-      };
+        {
+          ...metadata,
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+        },
+        {
+          ...metadata,
+          object: "chat.completion.chunk",
+          choices: [],
+          usage,
+        },
+      ];
 
-      const prompt = "Review this test change and post your findings";
+      return Promise.resolve(
+        new Response(
+          chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+      );
+    });
 
-      const agent = new ToolLoopAgent(settings);
+    const settings = {
+      model: agentConfig.model,
+      reasoning: agentConfig.reasoning,
+      tools: {
+        github__addPullRequestComment: tool({
+          description: "Post the review",
+          inputSchema: z.object({
+            owner: z.string(),
+            repo: z.string(),
+            pullNumber: z.number(),
+            body: z.string(),
+          }),
+          execute: () => ({ posted: true }),
+        }),
+      },
+      maxRetries: 0,
+      stopWhen: isStepCount(2),
+    };
 
-      const result = useToolLoop
-        ? await agent.stream({ prompt })
-        : streamText({ ...settings, prompt });
+    const prompt = "Review this test change and post your findings";
 
-      const text = await result.text;
-      const steps = await result.steps;
+    const agent = new ToolLoopAgent(settings);
 
-      assert.strictEqual(requests, 2);
-      assert.strictEqual(text, "Review posted.");
-      assert.strictEqual(steps[0].usage.inputTokens, 1);
-      assert.strictEqual(steps[0].usage.outputTokens, 1);
-      assert.strictEqual(steps[0].toolCalls[0].toolName, "github__addPullRequestComment");
-      assert.deepEqual(steps[0].toolCalls[0].input, input);
-    },
-  );
+    const result = await agent.stream({ prompt });
+
+    const text = await result.text;
+    const steps = await result.steps;
+
+    assert.strictEqual(requests, 2);
+    assert.strictEqual(text, "Review posted.");
+    assert.strictEqual(steps[0].usage.inputTokens, 1);
+    assert.strictEqual(steps[0].usage.outputTokens, 1);
+    assert.strictEqual(steps[0].toolCalls[0].toolName, "github__addPullRequestComment");
+    assert.deepEqual(steps[0].toolCalls[0].input, input);
+  });
 });

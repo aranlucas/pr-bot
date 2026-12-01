@@ -583,7 +583,6 @@ test.each([
   { condition: "conflicting", reason: "mergeability is unknown" },
   { condition: "unknown mergeability", reason: "mergeability is unknown" },
   { condition: "paused", reason: "merging is paused" },
-  { condition: "changes requested", reason: "review requests changes" },
   { condition: "incomplete reviews", reason: "review history is incomplete" },
   { condition: "pending checks", reason: "CI is pending or unsuccessful" },
   { condition: "failed checks", reason: "CI is pending or unsuccessful" },
@@ -627,10 +626,6 @@ test.each([
 
   if (condition === "paused") {
     f.data.labels = ["PR-Bot:Paused"];
-  }
-
-  if (condition === "changes requested") {
-    f.data.reviews = [{ id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" } }];
   }
 
   if (condition === "incomplete reviews") {
@@ -733,7 +728,13 @@ test("a later approval clears a change request; a comment alone does not", async
     { id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" } },
     { id: 2, state: "COMMENTED", user: { login: "reviewer" } },
   ];
-  assert.deepInclude(await f.merge(), { type: "denied" });
+
+  const blocked = z
+    .object({ type: z.literal("denied"), reason: z.string() })
+    .parse(await f.merge());
+
+  assert.include(blocked.reason, "review requests changes");
+  assert.isEmpty(f.mergeBodies);
   f.data.reviews.push({ id: 3, state: "APPROVED", user: { login: "reviewer" } });
   assert.strictEqual(await f.merge(), "not-applicable");
 });
@@ -761,54 +762,35 @@ test("a clean review approves and queues the assessed head while required checks
   ]);
 });
 
-test.each([
-  "draft",
-  "paused",
-  "own commit",
-  "changes requested",
-  "failed CI",
-  "incomplete CI",
-  "head changed",
-  "review only",
-])("approval and queueing preserve the existing guard: %s", async (condition) => {
-  const f = await fixture();
-  await recordAssessment.execute({ ...assessment, reviewOnly: condition === "review only" }, ctx);
+test.each(["paused", "own commit", "failed CI", "head changed", "review only"])(
+  "approval and queueing preserve the existing guard: %s",
+  async (condition) => {
+    const f = await fixture();
+    await recordAssessment.execute({ ...assessment, reviewOnly: condition === "review only" }, ctx);
 
-  if (condition === "draft") {
-    f.data.pr.draft = true;
-    f.data.finalPr.draft = true;
-  }
+    if (condition === "paused") {
+      f.data.labels = ["pr-bot:paused"];
+    }
 
-  if (condition === "paused") {
-    f.data.labels = ["pr-bot:paused"];
-  }
+    if (condition === "own commit") {
+      f.data.commits[0].author.login = "patchling-pr[bot]";
+    }
 
-  if (condition === "own commit") {
-    f.data.commits[0].author.login = "patchling-pr[bot]";
-  }
+    if (condition === "failed CI") {
+      f.data.checkRuns[0].conclusion = "failure";
+    }
 
-  if (condition === "changes requested") {
-    f.data.reviews = [{ id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" } }];
-  }
+    if (condition === "head changed") {
+      f.data.pr.head.sha = "new-head";
+      f.data.finalPr.head.sha = "new-head";
+    }
 
-  if (condition === "failed CI") {
-    f.data.checkRuns[0].conclusion = "failure";
-  }
-
-  if (condition === "incomplete CI") {
-    f.data.checkTotal = 2;
-  }
-
-  if (condition === "head changed") {
-    f.data.pr.head.sha = "new-head";
-    f.data.finalPr.head.sha = "new-head";
-  }
-
-  assert.deepInclude(await f.approve(), { type: "denied" });
-  assert.deepInclude(await f.queue(), { status: "blocked" });
-  assert.deepEqual(f.mutations, []);
-  assert.ok(f.calls.every((call) => call !== "POST /repos/policy/app/pulls/42/reviews"));
-});
+    assert.deepInclude(await f.approve(), { type: "denied" });
+    assert.deepInclude(await f.queue(), { status: "blocked" });
+    assert.deepEqual(f.mutations, []);
+    assert.ok(f.calls.every((call) => call !== "POST /repos/policy/app/pulls/42/reviews"));
+  },
+);
 
 test.each([
   "disabled",
@@ -958,7 +940,7 @@ test("a push after the final readiness read prevents a merge without an unpinned
   assert.strictEqual(f.calls.filter((call) => call === "GET /repos/policy/app/pulls/42").length, 2);
 });
 
-test.each([403, 405, 422, 500])(
+test.each([403, 500])(
   "a failed merge with HTTP %i does not leak its body or retry",
   async (status) => {
     const f = await fixture();

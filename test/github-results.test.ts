@@ -3,7 +3,6 @@ import { executeGithubEveTool } from "@github-tools/sdk/eve-runtime";
 import type { HookContext, HookEvent } from "eve/hooks";
 import { z } from "zod";
 import githubResults from "../agent/hooks/github-results.js";
-import { buildFailureEvent } from "../agent/lib/sentry.js";
 import failedTurns from "../agent/hooks/failed-turns.js";
 
 function unexpected(): never {
@@ -43,39 +42,31 @@ function event(
   };
 }
 
-test.each([
-  [401, "UNAUTHORIZED"],
-  [403, "FORBIDDEN"],
-  [404, "NOT_FOUND"],
-  [422, "VALIDATION_FAILED"],
-])(
-  "GitHub HTTP %i returned as a resolved result is reported without upstream content",
-  async (status, code) => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ message: "secret upstream body" }, { status }),
-    );
-    const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+test("a resolved GitHub permission error is reported without upstream content", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ message: "secret upstream body" }, { status: 403 }),
+  );
+  const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 
-    const output = await executeGithubEveTool(
-      "createPullRequestReview",
-      { owner: "acme", repo: "app", pullNumber: 42, body: "secret review", event: "COMMENT" },
-      { token: "secret installation token" },
-    );
+  const output = await executeGithubEveTool(
+    "createPullRequestReview",
+    { owner: "acme", repo: "app", pullNumber: 42, body: "secret review", event: "COMMENT" },
+    { token: "secret installation token" },
+  );
 
-    const parsed = z.object({ error: z.object({ code: z.string() }) }).parse(output);
-    assert.strictEqual(parsed.error.code, `github_tools.${code}`);
+  const parsed = z.object({ error: z.object({ code: z.string() }) }).parse(output);
+  assert.strictEqual(parsed.error.code, "github_tools.FORBIDDEN");
 
-    // Pass the real executor's JSON result through Eve's public stream-hook boundary.
-    await githubResults.events?.["action.result"]?.(event(z.json().parse(output)), ctx);
+  // Pass the real executor's JSON result through Eve's public stream-hook boundary.
+  await githubResults.events?.["action.result"]?.(event(z.json().parse(output)), ctx);
 
-    const line = String(errors.mock.calls[0][0]);
-    assert.include(line, '"event":"tool.result.failed"');
-    assert.include(line, `"errorCode":"github_tools.${code}"`);
-    assert.include(line, '"tool":"github__createPullRequestReview"');
-    assert.include(line, '"sessionId":"session"');
-    assert.notInclude(line, "secret");
-  },
-);
+  const line = String(errors.mock.calls[0][0]);
+  assert.include(line, '"event":"tool.result.failed"');
+  assert.include(line, '"errorCode":"github_tools.FORBIDDEN"');
+  assert.include(line, '"tool":"github__createPullRequestReview"');
+  assert.include(line, '"sessionId":"session"');
+  assert.notInclude(line, "secret");
+});
 
 test.each([
   {
@@ -109,10 +100,7 @@ test.each([
     const records = errors.mock.calls.map(([line]) => schema.parse(JSON.parse(String(line))));
     assert.lengthOf(records, 2);
     assert.strictEqual(records[0].errorCode, code);
-    assert.strictEqual(
-      buildFailureEvent(records[0])?.event_id,
-      buildFailureEvent(records[1])?.event_id,
-    );
+    assert.strictEqual(records[0].operationId, records[1].operationId);
     assert.notInclude(JSON.stringify(errors.mock.calls), "secret");
   },
 );

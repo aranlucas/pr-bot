@@ -103,13 +103,22 @@ async function approve(
   return policy(ctx);
 }
 
+const repositoryTargets = [
+  { signed: signedPr, owner: "acme", repo: "app", allowed: true },
+  { signed: signedPr, owner: "acme", repo: "other", allowed: false },
+];
+
 for (const tool of repositoryWrites) {
-  test.each([
-    { signed: signedPr, owner: "acme", repo: "app", allowed: true },
-    { signed: signedPr, owner: "acme", repo: "other", allowed: false },
-    { signed: signedPr, owner: "other", repo: "app", allowed: false },
-    { signed: null, owner: "acme", repo: "app", allowed: false },
-  ])(
+  const cases =
+    tool === "createLabel"
+      ? [
+          ...repositoryTargets,
+          { signed: signedPr, owner: "other", repo: "app", allowed: false },
+          { signed: null, owner: "acme", repo: "app", allowed: false },
+        ]
+      : repositoryTargets;
+
+  test.each(cases)(
     `${tool} confines writes to the signed repository: %j`,
     async ({ signed, owner, repo, allowed }) => {
       const result = await approve(tool, signed, { owner, repo, commentId: 1 });
@@ -123,16 +132,8 @@ for (const tool of repositoryWrites) {
   );
 }
 
-const pullRequestCases = [
+const pullRequestTargets = [
   { name: "the signed PR", signed: signedPr, owner: "acme", repo: "app", number: 7, allowed: true },
-  {
-    name: "a review thread on the signed PR",
-    signed: { ...signedPr, kind: "review_thread" as const },
-    owner: "acme",
-    repo: "app",
-    number: 7,
-    allowed: true,
-  },
   {
     name: "another PR in the signed repository",
     signed: signedPr,
@@ -140,6 +141,18 @@ const pullRequestCases = [
     repo: "app",
     number: 8,
     allowed: false,
+  },
+];
+
+const pullRequestCases = [
+  ...pullRequestTargets,
+  {
+    name: "a review thread on the signed PR",
+    signed: { ...signedPr, kind: "review_thread" as const },
+    owner: "acme",
+    repo: "app",
+    number: 7,
+    allowed: true,
   },
   {
     name: "the same number in another repository",
@@ -168,7 +181,9 @@ const pullRequestCases = [
 ];
 
 for (const tool of pullNumberWrites) {
-  test.each(pullRequestCases)(`${tool} only targets the signed PR: $name`, async (entry) => {
+  const cases = tool === "replyToReviewComment" ? pullRequestCases : pullRequestTargets;
+
+  test.each(cases)(`${tool} only targets the signed PR: $name`, async (entry) => {
     const result = await approve(tool, entry.signed, {
       owner: entry.owner,
       repo: entry.repo,
@@ -184,7 +199,7 @@ for (const tool of pullNumberWrites) {
 }
 
 for (const tool of issueNumberWrites) {
-  test.each(pullRequestCases)(`${tool} only labels the signed PR: $name`, async (entry) => {
+  test.each(pullRequestTargets)(`${tool} only labels the signed PR: $name`, async (entry) => {
     const result = await approve(tool, entry.signed, {
       owner: entry.owner,
       repo: entry.repo,

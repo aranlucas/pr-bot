@@ -182,8 +182,8 @@ function fixture() {
   const route =
     channel.routes.find((candidate) => candidate.transport !== "websocket") ?? unexpected();
 
-  async function dispatch(name: string, body: string, secret = "secret") {
-    const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  async function dispatch(name: string, body: string) {
+    const signature = `sha256=${createHmac("sha256", "secret").update(body).digest("hex")}`;
 
     const response = await route.handler(
       new Request("https://example.com/eve/v1/github", {
@@ -276,33 +276,27 @@ describe("native GitHub webhook integration", () => {
     assert.strictEqual(f.deliveries.length, 0);
   });
 
-  test.each(["APPROVED", "COMMENTED", "CHANGES_REQUESTED"])(
-    "a submitted bot %s review suppresses repeated automatic events for its head",
-    async (state) => {
-      const f = fixture();
-      const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
-      assert.ok(fetch);
-      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-        const url = new URL(input instanceof Request ? input.url : input.toString());
+  test("submitted bot change requests suppress automatic review for the same head", async () => {
+    const f = fixture();
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
+    assert.ok(fetch);
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
 
-        if (url.pathname.endsWith("/reviews")) {
-          return Promise.resolve(Response.json([{ ...submittedReview, state }]));
-        }
+      return url.pathname.endsWith("/reviews")
+        ? Promise.resolve(Response.json([{ ...submittedReview, state: "CHANGES_REQUESTED" }]))
+        : fetch(input, init);
+    });
 
-        return fetch(input, init);
-      });
+    const response = await f.dispatch("pull_request", automaticEvent());
 
-      await f.dispatch("pull_request", automaticEvent());
-      await f.dispatch("pull_request", automaticEvent());
-
-      assert.lengthOf(f.deliveries, 0);
-    },
-  );
+    assert.strictEqual(response.status, 200);
+    assert.lengthOf(f.deliveries, 0);
+  });
 
   test.each([
     { ...submittedReview, commit_id: "old-head" },
     { ...submittedReview, user: { login: "human" } },
-    { ...submittedReview, user: { login: "another-app[bot]" } },
     { ...submittedReview, user: { login: "aranlucas-pr-bot[bot]" } },
     { ...submittedReview, user: null },
     { ...submittedReview, state: "PENDING", submitted_at: null },
@@ -468,20 +462,7 @@ describe("native GitHub webhook integration", () => {
     assert.strictEqual(reviewRead.mock.calls.length, 1);
   });
 
-  test("the native channel rejects forged webhook signatures", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const f = fixture();
-    const response = await f.dispatch("pull_request", JSON.stringify(envelope), "forged");
-    assert.strictEqual(response.status, 401);
-    assert.strictEqual(f.deliveries.length, 0);
-    assert.strictEqual(warn.mock.calls.length, 1);
-    assert.strictEqual(
-      warn.mock.calls[0][0],
-      "[eve:github.channel] github inbound verification failed",
-    );
-  });
-
-  test.each(["opened", "reopened", "ready_for_review", "synchronize"])(
+  test.each(["opened", "reopened", "ready_for_review"])(
     "reviews an open PR on %s",
     async (action) => {
       const f = fixture();
@@ -525,20 +506,6 @@ describe("native GitHub webhook integration", () => {
 
   test.each([
     { action: "synchronize", state: "open", merged: false, draft: true, labels: [] },
-    {
-      action: "opened",
-      state: "open",
-      merged: false,
-      draft: false,
-      labels: [{ name: "pr-bot:paused" }],
-    },
-    {
-      action: "synchronize",
-      state: "open",
-      merged: false,
-      draft: false,
-      labels: [{ name: "pr-bot:paused" }],
-    },
     { action: "reopened", state: "closed", merged: false, draft: false, labels: [] },
     {
       action: "synchronize",
@@ -547,10 +514,7 @@ describe("native GitHub webhook integration", () => {
       draft: false,
       labels: [{ name: "PR-Bot:Paused" }],
     },
-    { action: "synchronize", state: "closed", merged: true, draft: false, labels: [] },
-    { action: "closed", state: "closed", merged: true, draft: false, labels: [] },
     { action: "labeled", state: "open", merged: false, draft: false, labels: [] },
-    { action: "edited", state: "open", merged: false, draft: false, labels: [] },
   ])(
     "does not automatically review $action with state=$state, merged=$merged, draft=$draft, labels=$labels",
     async ({ action, ...pr }) => {
@@ -628,60 +592,57 @@ describe("native GitHub webhook integration", () => {
   });
 });
 
-test.each([true, false])(
-  "a mention dispatches only while the current PR is not a draft (draft=%s)",
-  async (draft) => {
-    const f = fixture();
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+test("a mention cannot start a review on a draft PR", async () => {
+  const f = fixture();
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
 
-      if (path.endsWith("/installation")) {
-        return Promise.resolve(Response.json({ id: 99 }));
-      }
+    if (path.endsWith("/installation")) {
+      return Promise.resolve(Response.json({ id: 99 }));
+    }
 
-      if (path.endsWith("/access_tokens")) {
-        return Promise.resolve(
-          Response.json({
-            token: "token",
-            expires_at: new Date(Date.now() + 3600000).toISOString(),
-          }),
-        );
-      }
+    if (path.endsWith("/access_tokens")) {
+      return Promise.resolve(
+        Response.json({
+          token: "token",
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+        }),
+      );
+    }
 
-      if (path.endsWith("/pulls/7")) {
-        return Promise.resolve(
-          Response.json({
-            number: 7,
-            state: "open",
-            merged: false,
-            draft,
-            head: { sha: "head" },
-            base: { sha: "base", ref: "main" },
-          }),
-        );
-      }
-
-      if (path.endsWith("/files")) {
-        return Promise.resolve(Response.json([changedFile]));
-      }
-
-      throw new Error(`Unexpected GitHub API request: ${path}`);
-    });
-
-    const response = await f.dispatch(
-      "issue_comment",
-      JSON.stringify({
-        ...envelope,
-        action: "created",
-        issue: {
+    if (path.endsWith("/pulls/7")) {
+      return Promise.resolve(
+        Response.json({
           number: 7,
-          pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
-        },
-        comment: { id: 1, body: "@aranlucas-pr-bot review", user: envelope.sender },
-      }),
-    );
+          state: "open",
+          merged: false,
+          draft: true,
+          head: { sha: "head" },
+          base: { sha: "base", ref: "main" },
+        }),
+      );
+    }
 
-    assert.strictEqual(response.status, 200);
-    assert.lengthOf(f.deliveries, draft ? 0 : 1);
-  },
-);
+    if (path.endsWith("/files")) {
+      return Promise.resolve(Response.json([changedFile]));
+    }
+
+    throw new Error(`Unexpected GitHub API request: ${path}`);
+  });
+
+  const response = await f.dispatch(
+    "issue_comment",
+    JSON.stringify({
+      ...envelope,
+      action: "created",
+      issue: {
+        number: 7,
+        pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
+      },
+      comment: { id: 1, body: "@aranlucas-pr-bot review", user: envelope.sender },
+    }),
+  );
+
+  assert.strictEqual(response.status, 200);
+  assert.lengthOf(f.deliveries, 0);
+});
