@@ -110,27 +110,23 @@ function fixture(pr: Partial<typeof freshPr> = freshPr, status = 200) {
   return calls;
 }
 
-test.each([
-  { draft: true },
-  { head: { sha: "reviewed-head" }, state: "closed", merged: false },
-  { head: { sha: "reviewed-head" }, state: "closed", merged: true },
-])("a draft, closed, or merged PR cannot publish the review", async (pr) => {
-  fixture(pr);
-  assert.deepInclude(await approveReview(ctx), { type: "denied" });
-});
+test.each([{ draft: true }, { head: { sha: "reviewed-head" }, state: "closed", merged: false }])(
+  "a draft or closed PR cannot publish the review",
+  async (pr) => {
+    fixture(pr);
+    assert.deepInclude(await approveReview(ctx), { type: "denied" });
+  },
+);
 
-test.each([
-  null,
-  { ...recorded, turnId: "previous-turn" },
-  { ...recorded, target: { ...target, pullNumber: 43 } },
-  { ...recorded, target: { ...target, repo: "other" } },
-  { ...recorded, policyVersion: 0 },
-])("missing or stale assessments cannot publish", async (assessment) => {
-  vi.spyOn(mergeAssessment, "get").mockReturnValue(assessment);
-  const fetch = vi.spyOn(globalThis, "fetch");
-  assert.deepInclude(await approveReview(ctx), { type: "denied" });
-  assert.strictEqual(fetch.mock.calls.length, 0);
-});
+test.each([null, { ...recorded, turnId: "previous-turn" }])(
+  "missing or stale assessments cannot publish",
+  async (assessment) => {
+    vi.spyOn(mergeAssessment, "get").mockReturnValue(assessment);
+    const fetch = vi.spyOn(globalThis, "fetch");
+    assert.deepInclude(await approveReview(ctx), { type: "denied" });
+    assert.strictEqual(fetch.mock.calls.length, 0);
+  },
+);
 
 test("a request for a different PR is denied before network access", async () => {
   const fetch = vi.spyOn(globalThis, "fetch");

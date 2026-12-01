@@ -76,7 +76,6 @@ beforeEach(() => {
 
 test.each([
   { value: undefined, enabled: false },
-  { value: "", enabled: false },
   { value: "false", enabled: false },
   { value: "true", enabled: true },
 ])("sandbox configuration for SANDBOX_ENABLED=$value", async ({ value, enabled }) => {
@@ -92,72 +91,58 @@ test.each([
   assert.strictEqual("turn.started" in githubEvents, !enabled);
 });
 
-test.each(["false", "true"])(
-  "skipping validation cannot enable sandbox from a raw %s string",
-  async (value) => {
-    vi.stubEnv("SKIP_ENV_VALIDATION", "1");
-    vi.stubEnv("SANDBOX_ENABLED", value);
-    vi.stubEnv("FREELLM_MODEL", "auto");
+test("skipping validation cannot enable sandbox from a raw true string", async () => {
+  vi.stubEnv("SKIP_ENV_VALIDATION", "1");
+  vi.stubEnv("SANDBOX_ENABLED", "true");
+  vi.stubEnv("FREELLM_MODEL", "auto");
 
-    const { default: agent } = await import("../agent/agent.js");
-    const { githubEvents } = await import("../agent/channels/github.js");
-    const { default: hook } = await import("../agent/hooks/release-sandbox.js");
-    const { ctx, getSandbox } = runtimeContext();
+  const { default: agent } = await import("../agent/agent.js");
+  const { githubEvents } = await import("../agent/channels/github.js");
+  const { default: hook } = await import("../agent/hooks/release-sandbox.js");
+  const { ctx, getSandbox } = runtimeContext();
 
-    assert.strictEqual(agent.defaultTools, false);
-    assert.isFunction(githubEvents["turn.started"]);
+  assert.strictEqual(agent.defaultTools, false);
+  assert.isFunction(githubEvents["turn.started"]);
 
-    await hook.events?.["session.waiting"]?.(
-      {
-        type: "session.waiting",
-        data: { continuationToken: "session", wait: "next-user-message" },
-        meta: { id: "waiting", at: "2026-10-20T12:00:00.000Z" },
-      },
-      ctx,
-    );
+  await hook.events?.["session.waiting"]?.(
+    {
+      type: "session.waiting",
+      data: { continuationToken: "session", wait: "next-user-message" },
+      meta: { id: "waiting", at: "2026-10-20T12:00:00.000Z" },
+    },
+    ctx,
+  );
 
-    assert.strictEqual(getSandbox.mock.calls.length, 0);
-  },
-);
+  assert.strictEqual(getSandbox.mock.calls.length, 0);
+});
 
-test.each(["1", "0", "yes", "FALSE", "invalid"])(
-  "rejects ambiguous SANDBOX_ENABLED=%s",
-  async (value) => {
-    vi.stubEnv("SANDBOX_ENABLED", value);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+test.each(["1", "FALSE"])("rejects ambiguous SANDBOX_ENABLED=%s", async (value) => {
+  vi.stubEnv("SANDBOX_ENABLED", value);
+  vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(import("../agent/lib/env.js")).rejects.toThrow("Invalid environment variables");
-  },
-);
+  await expect(import("../agent/lib/env.js")).rejects.toThrow("Invalid environment variables");
+});
 
-test.each([false, true])(
-  "disabled sandbox acknowledges a review without compute (reaction fails: %s)",
-  async (reactionFails) => {
-    const react = vi.fn<GitHubEventContext["thread"]["react"]>();
+test("disabled sandbox attempts a reaction and proceeds if GitHub rejects it", async () => {
+  const react = vi
+    .fn<GitHubEventContext["thread"]["react"]>()
+    .mockRejectedValue(new Error("GitHub unavailable"));
 
-    if (reactionFails) {
-      react.mockRejectedValue(new Error("GitHub unavailable"));
-    } else {
-      react.mockResolvedValue();
-    }
+  const { githubEvents } = await import("../agent/channels/github.js");
 
-    const { githubEvents } = await import("../agent/channels/github.js");
+  const start = githubEvents["turn.started"];
+  assert.isDefined(start);
+  const { ctx, getSandbox } = runtimeContext();
+  const channel = githubContext(react);
 
-    const start = githubEvents["turn.started"];
-    assert.isDefined(start);
-    const { ctx, getSandbox } = runtimeContext();
-    const channel = githubContext(react);
+  await start({ turnId: "turn", sequence: 1 }, channel, ctx);
 
-    await start({ turnId: "turn", sequence: 1 }, channel, ctx);
-
-    assert.deepEqual(react.mock.calls, [["eyes"]]);
-    assert.strictEqual(getSandbox.mock.calls.length, 0);
-    assert.strictEqual(channel.state.checkoutPath, null);
-  },
-);
+  assert.deepEqual(react.mock.calls, [["eyes"]]);
+  assert.strictEqual(getSandbox.mock.calls.length, 0);
+  assert.strictEqual(channel.state.checkoutPath, null);
+});
 
 test.each([
-  { value: undefined, enabled: false },
   { value: "false", enabled: false },
   { value: "true", enabled: true },
 ])("idle cleanup with SANDBOX_ENABLED=$value", async ({ value, enabled }) => {

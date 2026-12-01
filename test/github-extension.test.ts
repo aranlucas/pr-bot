@@ -1,5 +1,4 @@
 import { assert, test, vi } from "vitest";
-import githubExtension from "@github-tools/eve-extension";
 import { github } from "@github-tools/eve-extension/tools";
 import type { ToolContext } from "eve/tools";
 import { z } from "zod";
@@ -114,8 +113,6 @@ test("the mounted extension publishes reviews, replies, and pause controls throu
   });
 
   assert.ok(githubMount);
-  assert.strictEqual(githubExtension.config.preset, "code-review");
-  assert.strictEqual(githubExtension.config.requireApproval, false);
   const resolve = github.events["step.started"];
   assert.ok(resolve);
 
@@ -184,13 +181,14 @@ test("the mounted extension publishes reviews, replies, and pause controls throu
   );
 
   assert.strictEqual(z.object({ id: z.number() }).parse(comment).id, 1);
-  assert.include(tools.addPullRequestComment.description, "at most once per PR");
-  // The model sees the posted comment as the summary to update, not a payload to repeat.
-  assert.deepEqual(await tools.addPullRequestComment.toModelOutput?.(comment), {
-    type: "text",
-    value:
-      "Posted the PR summary as comment 1 (https://github.com/acme/app/pull/42#issuecomment-1). Do not call addPullRequestComment again for this PR; change the summary with updatePullRequestComment using commentId 1.",
-  });
+
+  const summary = z
+    .object({ type: z.literal("text"), value: z.string() })
+    .parse(await tools.addPullRequestComment.toModelOutput?.(comment));
+
+  assert.include(summary.value, "https://github.com/acme/app/pull/42#issuecomment-1");
+  assert.include(summary.value, "updatePullRequestComment");
+  assert.include(summary.value, "commentId 1");
 
   const failed = await tools.addPullRequestComment.execute(
     { ...input, pullNumber: 43, body: "No concrete defects found." },

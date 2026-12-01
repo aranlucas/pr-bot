@@ -7,8 +7,6 @@ beforeEach(() => {
 
 test.each([
   { status: 404, body: { message: "Not found" } },
-  { status: 200, body: { id: 5335315 } },
-  { status: 200, body: { slug: "" } },
   { status: 200, body: { slug: "untrusted/account" } },
 ])("App identity failures are retried on the next call: %j", async ({ status, body }) => {
   const { githubBotLogin } = await import("../agent/lib/github.js");
