@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
-          runtime: node@24
+          runtime: node@26
           cache: true
           require-lockfile: true
       - run: pnpm test
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
-          runtime: node@24
+          runtime: node@26
           cache: true
           require-lockfile: true
       - run: pnpm typecheck
@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
-          runtime: node@24
+          runtime: node@26
           cache: true
           require-lockfile: true
       - run: pnpm lint
@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
-          runtime: node@24
+          runtime: node@26
           cache: true
           require-lockfile: true
       - run: pnpm test:e2e
@@ -86,7 +86,7 @@ jobs:
           fetch-depth: 0
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
-          runtime: node@24
+          runtime: node@26
           cache: true
           require-lockfile: true
       - name: Prove the installation regression rejects the defective baseline
@@ -131,7 +131,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
-          runtime: node@24
+          runtime: node@26
           cache: true
           require-lockfile: true
       - name: Compile with disposable credentials and no sandbox provisioning
