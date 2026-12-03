@@ -23,6 +23,7 @@ jobs:
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
         with:
           runtime: node@26
+          # Seed the shared store for the other validation jobs.
           cache: true
           require-lockfile: true
       - run: pnpm test
@@ -38,6 +39,7 @@ jobs:
         with:
           runtime: node@26
           cache: true
+          save-cache: false
           require-lockfile: true
       - run: pnpm typecheck
   lint:
@@ -52,6 +54,7 @@ jobs:
         with:
           runtime: node@26
           cache: true
+          save-cache: false
           require-lockfile: true
       - run: pnpm lint
       - run: pnpm format:check
@@ -67,6 +70,7 @@ jobs:
         with:
           runtime: node@26
           cache: true
+          save-cache: false
           require-lockfile: true
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -133,6 +137,7 @@ jobs:
         with:
           runtime: node@26
           cache: true
+          save-cache: false
           require-lockfile: true
       - name: Compile with disposable credentials and no sandbox provisioning
         env:
