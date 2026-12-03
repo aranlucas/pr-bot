@@ -78,6 +78,7 @@ jobs:
         with:
           name: protocol-evidence
           path: .e2e/
+          include-hidden-files: true
           retention-days: 7
   regression-proof:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true }}
