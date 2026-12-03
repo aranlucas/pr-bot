@@ -9,7 +9,8 @@ service; public documentation searches must exclude private code and PR text.
 
 ## Development
 
-Use Node.js 24 and pnpm 12:
+Use the Node.js major in `.node-version` (currently 26) and the exact pnpm
+version in `package.json`:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -23,7 +24,9 @@ disabled; signed GitHub webhooks start turns.
 
 Run `pnpm test` for Vitest or `pnpm check` for lint, formatting, type checking,
 and tests. Husky runs lint-staged, type checking, and tests before commits;
-GitHub Actions checks the same areas. Fixture tests disable Octokit's notification
+GitHub Actions checks the same areas. Run `pnpm test:e2e` for the protocol job
+and use the compile step in [CI](.github/workflows/ci.yml) for a local build
+with disposable credentials. Fixture tests disable Octokit's notification
 throttle because their responses are synthetic; production throttling stays on.
 
 `pnpm build` compiles the agent and prepares its Vercel Sandbox snapshot, even
