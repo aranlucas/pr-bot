@@ -7,7 +7,6 @@ import {
   approvePullRequestWrite,
   approveRepositoryWrite,
 } from "@/repository-write-policy";
-import { approveReview } from "@/review-policy";
 
 const postedComment = z.object({ id: z.number(), url: z.string() });
 
@@ -25,6 +24,7 @@ export default githubExtension({
   ],
   exclude: [
     "mergePullRequest",
+    "createPullRequestReview",
     "createBranch",
     "createPullRequest",
     "deleteBranch",
@@ -42,9 +42,6 @@ export default githubExtension({
     replyToReviewComment: { approval: approvePullRequestWrite },
     requestReviewers: { approval: approvePullRequestWrite },
 
-    createPullRequestReview: {
-      approval: approveReview,
-    },
     // A model repeated a successful call and posted the same summary twice, so
     // the result points every later summary change at the posted comment.
     addPullRequestComment: {
