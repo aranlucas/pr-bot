@@ -11,6 +11,7 @@ import type {
 import type RecordAssessment from "../agent/tools/record-merge-assessment.js";
 import type EnableAutoMerge from "../agent/tools/enable-auto-merge.js";
 import type DisableAutoMerge from "../agent/tools/disable-auto-merge.js";
+import type PublishReview from "../agent/tools/publish-pull-request-review.js";
 import type MergeReviewedPullRequest from "../agent/tools/merge-reviewed-pull-request.js";
 import type { approveMerge as ApproveMerge } from "../agent/lib/merge-policy.js";
 
@@ -27,6 +28,8 @@ let enableAutoMerge: typeof EnableAutoMerge;
 let disableAutoMerge: typeof DisableAutoMerge;
 
 let mergeReviewedPullRequest: typeof MergeReviewedPullRequest;
+
+let publishReview: typeof PublishReview;
 
 let approveMerge: typeof ApproveMerge;
 
@@ -126,6 +129,7 @@ beforeEach(async () => {
   vi.resetModules();
   mergeReviewedPullRequest = (await import("../agent/tools/merge-reviewed-pull-request.js"))
     .default;
+  publishReview = (await import("../agent/tools/publish-pull-request-review.js")).default;
   approveMerge = (await import("../agent/lib/merge-policy.js")).approveMerge;
   github = (await import("@github-tools/eve-extension/tools")).github;
   githubMount = (await import("../agent/extensions/github.js")).default;
@@ -254,12 +258,12 @@ async function fixture() {
     }
 
     if (path === "/repos/policy/app/pulls/42/reviews" && method === "POST") {
-      assert.strictEqual(
-        z.object({ event: z.string() }).parse(JSON.parse(z.string().parse(init?.body))).event,
-        "APPROVE",
-      );
+      assert.deepInclude(JSON.parse(z.string().parse(init?.body)), {
+        event: "APPROVE",
+        commit_id: sha,
+      });
 
-      return Promise.resolve(Response.json({ id: 100, state: "APPROVED" }));
+      return Promise.resolve(Response.json({ id: 100, state: "APPROVED", commit_id: sha }));
     }
 
     if (path === "/graphql") {
@@ -414,30 +418,11 @@ async function fixture() {
     queue() {
       return enableAutoMerge.execute({}, { ...ctx, toolName: "enable-auto-merge" });
     },
-    async approve() {
-      const reviewTool = tools.createPullRequestReview;
-      assert.ok(reviewTool?.approval);
-
-      const reviewPolicy =
-        "request" in reviewTool.approval ? reviewTool.approval.request : reviewTool.approval;
-
-      const reviewInput = { ...target, event: "APPROVE", body: "No concrete defects found." };
-
-      const result = await reviewPolicy({
-        ...ctx,
-        toolName: "github__createPullRequestReview",
-        toolInput: reviewInput,
-        approvedTools: new Set(),
-      });
-
-      if (result === "not-applicable") {
-        await reviewTool.execute(reviewInput, {
-          ...ctx,
-          toolName: "github__createPullRequestReview",
-        });
-      }
-
-      return result;
+    approve() {
+      return publishReview.execute(
+        { ...target, event: "APPROVE", body: "No concrete defects found." },
+        { ...ctx, toolName: "publish-pull-request-review" },
+      );
     },
     async merge(overrides: Partial<ApprovalContext> = {}) {
       // Keep the malformed tool-input cases at the shared policy's untyped boundary.
@@ -746,7 +731,7 @@ test("a clean review approves and queues the assessed head while required checks
   f.data.checkRuns[0].conclusion = null;
   f.data.statuses = [{ context: "build", state: "pending" }];
   f.data.statusTotal = 1;
-  assert.strictEqual(await f.approve(), "not-applicable");
+  assert.deepInclude(await f.approve(), { id: 100, state: "APPROVED" });
   assert.include(f.calls, "POST /repos/policy/app/pulls/42/reviews");
   assert.deepInclude(await f.merge(), { type: "denied" });
 

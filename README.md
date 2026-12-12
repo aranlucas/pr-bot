@@ -101,8 +101,9 @@ this App's installation-token provider.
 The bot is instructed to maintain one timeline summary and reconcile prior
 findings. Summary deduplication and freshness before comments, replies, and fixes
 still depend on the model. Formal review publication has a deterministic
-current-turn assessment and freshness gate, but the SDK lacks review `commit_id`
-binding, so its read and subsequent write are not atomic.
+current-turn assessment and freshness gate. The publication tool pins `commit_id`
+to the checked SHA. A later push can leave a review on an older commit, but
+cannot redirect it to unreviewed code.
 
 Direct squash merges require an eligible assessment of the current head,
 complete readiness evidence, and no bot-authored commits. The request pins the

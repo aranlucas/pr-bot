@@ -1,12 +1,12 @@
 import { executeGithubEveTool } from "@github-tools/sdk/eve-runtime";
-import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
+import type { ApprovalContext } from "eve/tools/approval";
 import { z } from "zod";
 import { githubToken } from "@/github";
 import { approveMerge } from "@/merge-policy";
 import { currentPullRequest, samePullRequest } from "@/github-context";
 import { currentMergeAssessment } from "@/merge-assessment";
 
-const reviewTarget = z.object({
+export const reviewTarget = z.object({
   owner: z.string(),
   repo: z.string(),
   pullNumber: z.number(),
@@ -20,7 +20,9 @@ const currentHead = z.object({
   draft: z.boolean(),
 });
 
-export async function approveReview(ctx: ApprovalContext): Promise<ApprovalStatus> {
+type ReviewDecision = { type: "allowed"; headSha: string } | { type: "denied"; reason: string };
+
+export async function approveReview(ctx: ApprovalContext): Promise<ReviewDecision> {
   const target = currentPullRequest(ctx);
   const input = reviewTarget.safeParse(ctx.toolInput);
 
@@ -78,7 +80,7 @@ export async function approveReview(ctx: ApprovalContext): Promise<ApprovalStatu
       }
     }
 
-    return "not-applicable";
+    return { type: "allowed", headSha: fresh.headSha };
   } catch {
     return {
       type: "denied",

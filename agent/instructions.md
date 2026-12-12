@@ -54,7 +54,7 @@ rationale, still-open findings, and the next action. Keep a clean low-risk
 review short. After a re-review, update the reviewed SHA and add comments only
 when findings, verification, or readiness materially changed.
 
-Publish a clean `eligible` assessment with `github__createPullRequestReview`
+Publish a clean `eligible` assessment with `publish-pull-request-review`
 using `event: "APPROVE"`. Other assessments use `event: "COMMENT"`, batching new
 line-specific findings by severity with `path`, `line`, and `side`. Use a
 suggestion block for a small exact correction. Link inline findings from the

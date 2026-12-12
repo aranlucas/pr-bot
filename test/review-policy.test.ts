@@ -1,9 +1,9 @@
-import { assert, beforeEach, test, vi } from "vitest";
+import { assert, beforeEach, expect, test, vi } from "vitest";
 import type { ApprovalContext } from "eve/tools/approval";
 import { approveReview } from "../agent/lib/review-policy.js";
 import { mergeAssessment, mergePolicyVersion } from "../agent/lib/merge-assessment.js";
-import githubMount from "../agent/extensions/github.js";
-import { github } from "@github-tools/eve-extension/tools";
+import publishReview from "../agent/tools/publish-pull-request-review.js";
+import { z } from "zod";
 
 const target = { owner: "review-policy", repo: "app", pullNumber: 42 };
 
@@ -28,7 +28,7 @@ const ctx: ApprovalContext = {
   abortSignal: new AbortController().signal,
   toolInput: { ...target, event: "COMMENT", body: "review" },
   approvedTools: new Set(),
-  toolName: "github__createPullRequestReview",
+  toolName: "publish-pull-request-review",
   callId: "call",
   getSandbox() {
     throw new Error("Unexpected sandbox access");
@@ -53,7 +53,6 @@ const recorded = {
 } satisfies NonNullable<ReturnType<typeof mergeAssessment.get>>;
 
 beforeEach(() => {
-  assert.ok(githubMount);
   vi.spyOn(mergeAssessment, "get").mockReturnValue(recorded);
 });
 
@@ -65,8 +64,21 @@ const freshPr = {
   draft: false,
 };
 
-function fixture(pr: Partial<typeof freshPr> = freshPr, status = 200) {
+const finding = {
+  path: "app.ts",
+  line: 12,
+  side: "RIGHT" as const,
+  body: "Repeated input charges twice.",
+};
+
+function fixture(
+  pr: Partial<typeof freshPr> = freshPr,
+  status = 200,
+  pushAfterRead = false,
+  publication?: () => Response,
+) {
   const calls: string[] = [];
+  let head = pr.head ?? freshPr.head;
 
   vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
     const url = new URL(request instanceof Request ? request.url : request.toString());
@@ -90,21 +102,37 @@ function fixture(pr: Partial<typeof freshPr> = freshPr, status = 200) {
     if (url.pathname === "/repos/review-policy/app/pulls/42/reviews") {
       assert.strictEqual(init?.method, "POST");
 
-      return Promise.resolve(Response.json({ id: 100, state: "COMMENTED" }));
+      assert.strictEqual(new Headers(init?.headers).get("authorization"), "token test-token");
+      const body: unknown = JSON.parse(z.string().parse(init?.body));
+      assert.deepEqual(body, {
+        event: "COMMENT",
+        body: "One concrete defect.",
+        comments: [finding],
+        commit_id: "reviewed-head",
+      });
+
+      const { commit_id } = z.object({ commit_id: z.string().optional() }).parse(body);
+
+      return Promise.resolve(
+        publication?.() ??
+          Response.json({ id: 100, state: "COMMENTED", commit_id: commit_id ?? head.sha }),
+      );
     }
 
     assert.strictEqual(url.pathname, "/repos/review-policy/app/pulls/42");
     assert.strictEqual(init?.method ?? "GET", "GET");
 
-    return Promise.resolve(
-      Response.json(
-        {
-          ...freshPr,
-          ...pr,
-        },
-        { status },
-      ),
-    );
+    const response = Response.json({ ...freshPr, ...pr, head }, { status });
+
+    if (pushAfterRead) {
+      head = { sha: "new-head" };
+      vi.spyOn(mergeAssessment, "get").mockReturnValue({
+        ...recorded,
+        assessment: { ...recorded.assessment, headSha: head.sha },
+      });
+    }
+
+    return Promise.resolve(response);
   });
 
   return calls;
@@ -164,56 +192,47 @@ test("unsigned and cancelled invocations cannot publish", async () => {
   assert.strictEqual(fetch.mock.calls.length, 0);
 });
 
-test.each(["reviewed-head", "new-head"])(
-  "the mounted extension publishes only the assessed head (%s)",
-  async (sha) => {
-    const calls = fixture({ head: { sha } });
-
-    const resolve = github.events["step.started"];
-    assert.ok(resolve);
-
-    const tools = await resolve(undefined, {
-      model: null,
-      session: ctx.session,
-      channel: { kind: "github" },
+function publish() {
+  return publishReview.execute(
+    { ...target, event: "COMMENT", body: "One concrete defect.", comments: [finding] },
+    {
+      ...ctx,
       messages: [],
-    });
+      getToken() {
+        throw new Error("Unexpected token access");
+      },
+      requireAuth() {
+        throw new Error("Unexpected auth access");
+      },
+    },
+  );
+}
 
-    const tool = tools.createPullRequestReview;
-    assert.ok(tool.approval);
+test("a push before freshness verification prevents review publication", async () => {
+  const calls = fixture({ head: { sha: "new-head" } });
+  assert.deepInclude(await publish(), { type: "denied" });
+  assert.include(calls, "GET /repos/review-policy/app/pulls/42");
+  assert.notInclude(calls, "POST /repos/review-policy/app/pulls/42/reviews");
+});
 
-    const policy = "request" in tool.approval ? tool.approval.request : tool.approval;
-    const decision = await policy(ctx);
+test("a push after the freshness read cannot redirect inline findings to the new commit", async () => {
+  const calls = fixture(freshPr, 200, true);
+  assert.deepInclude(await publish(), { id: 100, commit_id: "reviewed-head" });
+  assert.include(calls, "GET /repos/review-policy/app/pulls/42");
+  assert.strictEqual(
+    calls.filter((call) => call === "POST /repos/review-policy/app/pulls/42/reviews").length,
+    1,
+  );
+});
 
-    assert.include(calls, "GET /repos/review-policy/app/pulls/42");
-
-    if (sha === "reviewed-head") {
-      assert.strictEqual(decision, "not-applicable");
-    } else {
-      assert.deepInclude(decision, { type: "denied" });
-    }
-
-    if (decision === "not-applicable") {
-      const output = await tool.execute(
-        { ...target, event: "COMMENT", body: "review" },
-        {
-          ...ctx,
-          messages: [],
-          getToken() {
-            throw new Error("Unexpected token access");
-          },
-          requireAuth() {
-            throw new Error("Unexpected auth access");
-          },
-        },
-      );
-
-      assert.deepInclude(output, { id: 100 });
-    }
-
-    assert.strictEqual(
-      calls.filter((call) => call === "POST /repos/review-policy/app/pulls/42/reviews").length,
-      sha === "reviewed-head" ? 1 : 0,
-    );
-  },
-);
+test.each([
+  ["a mismatched commit", () => Response.json({ id: 100, state: "COMMENTED", commit_id: "other" })],
+  ["an ambiguous gateway failure", () => new Response(null, { status: 502 })],
+] as const)("a review with %s is not confirmed or submitted twice", async (_, reply) => {
+  const calls = fixture(freshPr, 200, false, reply);
+  await expect(publish()).rejects.toThrow("Check review history");
+  assert.lengthOf(
+    calls.filter((call) => call === "POST /repos/review-policy/app/pulls/42/reviews"),
+    1,
+  );
+});

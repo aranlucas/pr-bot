@@ -97,8 +97,10 @@ before its result is saved. Assessment state and a GitHub write are not one
 transaction. Keep the default one-model-call checkpoint batching while testing
 these boundaries.
 
-The [review gate](../agent/lib/review-policy.ts) narrows the read/write race but
-the installed SDK omits review `commit_id`. Direct merges already pin `sha` via
+The [review tool](../agent/tools/publish-pull-request-review.ts) pins `commit_id`
+to the SHA returned by the [review gate](../agent/lib/review-policy.ts).
+This selects the reviewed commit even if it is no longer the head.
+Direct merges pin `sha` via
 [the local tool](../agent/tools/merge-reviewed-pull-request.ts). Comments, replies,
 and file fixes retain instruction-level freshness checks. Do not describe these
 as atomic or exactly-once guarantees.
@@ -107,7 +109,7 @@ Fault-inject a stored comment/review followed by a dropped response, interruptio
 before durable save, and a second model intent after normal success. Count actual
 remote objects. Reconcile unknown outcomes with native reads before creating
 again. Test stale heads and superseding events separately. Seek upstream
-operation identity/reconciliation and review head binding before adding a second
+operation identity/reconciliation before adding a second
 coordination store or GitHub client. Existing direct-merge lost-response fixtures
 do not establish general comment/review idempotency.
 

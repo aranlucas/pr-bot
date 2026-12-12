@@ -23,7 +23,7 @@ const ctx: ToolContext = {
   messages: [],
 };
 
-test("the mounted extension publishes reviews, replies, and pause controls through the GitHub App", async () => {
+test("the mounted extension publishes replies and pause controls through the GitHub App", async () => {
   const calls: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
@@ -50,25 +50,6 @@ test("the mounted extension publishes reviews, replies, and pause controls throu
     }
 
     assert.strictEqual(authorization, "token installation-token");
-
-    if (path === "/repos/acme/app/pulls/42/reviews") {
-      assert.deepEqual(JSON.parse(z.string().parse(init?.body)), {
-        event: "COMMENT",
-        body: "One concrete defect.",
-        comments: [
-          { path: "app.ts", line: 12, side: "RIGHT", body: "Repeated input charges twice." },
-        ],
-      });
-
-      return Promise.resolve(
-        Response.json({
-          id: 100,
-          state: "COMMENTED",
-          body: "One concrete defect.",
-          user: { login: "pr-bot[bot]" },
-        }),
-      );
-    }
 
     if (path === "/repos/acme/app/pulls/42/comments/101/replies") {
       assert.deepEqual(JSON.parse(z.string().parse(init?.body)), {
@@ -131,7 +112,7 @@ test("the mounted extension publishes reviews, replies, and pause controls throu
   assert.ok(tools.createOrUpdateFile);
   assert.isUndefined(tools.createBranch);
   assert.isUndefined(tools.createPullRequest);
-  assert.ok(tools.createPullRequestReview);
+  assert.isUndefined(tools.createPullRequestReview);
   assert.ok(tools.replyToReviewComment);
   assert.ok(tools.listPullRequestReviewThreads);
   assert.ok(tools.listIssueComments);
@@ -144,20 +125,6 @@ test("the mounted extension publishes reviews, replies, and pause controls throu
   assert.isUndefined(tools.resolveReviewThread);
 
   const input = { owner: "acme", repo: "app", pullNumber: 42 };
-
-  const review = await tools.createPullRequestReview.execute(
-    {
-      ...input,
-      event: "COMMENT",
-      body: "One concrete defect.",
-      comments: [
-        { path: "app.ts", line: 12, side: "RIGHT", body: "Repeated input charges twice." },
-      ],
-    },
-    { ...ctx, toolName: "github__createPullRequestReview" },
-  );
-
-  assert.strictEqual(z.object({ id: z.number() }).parse(review).id, 100);
 
   const reply = await tools.replyToReviewComment.execute(
     { ...input, commentId: 101, body: "Verified fixed at head-sha." },
