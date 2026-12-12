@@ -2,7 +2,6 @@ import { createOctokit } from "@github-tools/sdk";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { githubToken } from "@/github";
-import { mergeAssessment } from "@/merge-assessment";
 import { approveMerge } from "@/merge-policy";
 
 const mergeResponse = z.object({
@@ -21,22 +20,14 @@ export default defineTool({
     mergeMethod: z.literal("squash"),
   }),
   async execute(input, ctx) {
-    // Capture the same assessment that approveMerge reads before its first await.
-    // The model cannot supply or replace the commit identity in the merge request.
-    const recorded = mergeAssessment.get();
-
     const decision = await approveMerge({
       ...ctx,
       toolInput: input,
       approvedTools: new Set<string>(),
     });
 
-    if (decision !== "not-applicable") {
+    if (decision.type === "denied") {
       return decision;
-    }
-
-    if (!recorded) {
-      throw new Error("The reviewed assessment is missing; refresh and reassess before merging.");
     }
 
     try {
@@ -51,7 +42,7 @@ export default defineTool({
         repo: input.repo,
         pull_number: input.pullNumber,
         merge_method: "squash",
-        sha: recorded.assessment.headSha,
+        sha: decision.headSha,
         request: { signal: ctx.abortSignal, retries: 0 },
       });
 

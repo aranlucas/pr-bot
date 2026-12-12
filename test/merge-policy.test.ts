@@ -855,6 +855,41 @@ test("queueing requires a published approval at the assessed head", async () => 
   assert.deepEqual(f.mutations, []);
 });
 
+test("an approval cannot switch heads between its freshness and readiness checks", async () => {
+  const f = await fixture();
+  const previous = "b".repeat(40);
+  f.data.pr.head.sha = previous;
+  await recordAssessment.execute({ ...assessment, headSha: previous }, ctx);
+
+  const pending = f.approve();
+  await recordAssessment.execute({ ...assessment }, ctx);
+
+  const result = await pending;
+  assert.notInclude(f.calls, "POST /repos/policy/app/pulls/42/reviews");
+  assert.deepInclude(result, { type: "denied" });
+});
+
+test.each([true, false])(
+  "an in-flight queue request cannot switch to a new head (reviewOnly=%s)",
+  async (reviewOnly) => {
+    const f = await fixture();
+    await recordAssessment.execute({ ...assessment }, ctx);
+
+    // REST reports the first head. A concurrent assessment and the subsequent
+    // GraphQL read both see the new head, which already has a bot approval.
+    const pending = f.queue();
+    const next = "b".repeat(40);
+    await recordAssessment.execute({ ...assessment, headSha: next, reviewOnly }, ctx);
+    const pr = f.queueState.repository.pullRequest;
+    pr.headRefOid = next;
+    pr.reviews.nodes[0].commit.oid = next;
+
+    const result = await pending;
+    assert.deepEqual(f.mutations, []);
+    assert.deepInclude(result, { status: "blocked" });
+  },
+);
+
 test.each(["unavailable", "malformed"])(
   "an %s App identity blocks approval, merging, and queueing, then recovers safely",
   async (condition) => {

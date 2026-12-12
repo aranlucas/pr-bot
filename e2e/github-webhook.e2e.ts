@@ -26,7 +26,7 @@ function unexpected(): never {
   throw new Error("Unexpected fixture operation");
 }
 
-test("signed PR webhook delivers the reviewed head and suppresses already published reviews", async () => {
+test("signed PR webhook suppresses replays after a review or a head change", async () => {
   const deliveries: Delivery[] = [];
   const pending: Promise<unknown>[] = [];
   let reviewed = false;
@@ -172,7 +172,14 @@ test("signed PR webhook delivers the reviewed head and suppresses already publis
     expect(deliveries[0].address).toBe("repo:123:pull:7");
     expect(deliveries[0].options.auth?.attributes?.installation_id).toBe("99");
     expect(deliveries[0].options.context?.some((entry) => entry.includes("+fixed"))).toBe(true);
+
     reviewed = true;
+    expect((await dispatch("fixture-secret")).status).toBe(200);
+    expect(deliveries).toHaveLength(1);
+
+    // Replay the same signed body against a newer head without a review to suppress it.
+    reviewed = false;
+    pr.head.sha = "next-head";
     expect((await dispatch("fixture-secret")).status).toBe(200);
     expect(deliveries).toHaveLength(1);
   } finally {

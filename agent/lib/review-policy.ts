@@ -60,7 +60,22 @@ export async function approveReview(ctx: ApprovalContext): Promise<ApprovalStatu
     }
 
     if (input.data.event === "APPROVE") {
-      return await approveMerge({ ...ctx, toolInput: { ...target, mergeMethod: "squash" } }, true);
+      const decision = await approveMerge(
+        { ...ctx, toolInput: { ...target, mergeMethod: "squash" } },
+        true,
+      );
+
+      if (decision.type === "denied") {
+        return decision;
+      }
+
+      if (decision.headSha !== fresh.headSha) {
+        return {
+          type: "denied",
+          reason:
+            "Review blocked: the PR head changed during readiness checks; refresh and reassess.",
+        };
+      }
     }
 
     return "not-applicable";
