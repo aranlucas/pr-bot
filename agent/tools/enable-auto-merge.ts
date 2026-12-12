@@ -3,7 +3,6 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { githubBotLogin, githubToken } from "@/github";
 import { currentPullRequest } from "@/github-context";
-import { mergeAssessment } from "@/merge-assessment";
 import { approveMerge } from "@/merge-policy";
 
 const autoMergeState = z.object({
@@ -55,17 +54,11 @@ export default defineTool({
       true,
     );
 
-    if (decision !== "not-applicable") {
+    if (decision.type === "denied") {
       return {
         status: "blocked",
         reason: decision.reason,
       };
-    }
-
-    const recorded = mergeAssessment.get();
-
-    if (!recorded) {
-      return { status: "blocked", reason: "The review assessment is missing." };
     }
 
     try {
@@ -101,7 +94,7 @@ export default defineTool({
 
       const pr = state.data.repository.pullRequest;
 
-      if (pr.headRefOid !== recorded.assessment.headSha) {
+      if (pr.headRefOid !== decision.headSha) {
         return { status: "blocked", reason: "The PR head changed; review the new changes." };
       }
 
@@ -121,13 +114,17 @@ export default defineTool({
           toolInput: { ...target, mergeMethod: "squash" },
         });
 
-        return ready === "not-applicable"
+        if (ready.type === "denied") {
+          return { status: "blocked", reason: ready.reason };
+        }
+
+        return ready.headSha === decision.headSha
           ? {
               status: "ready",
               reason:
                 "Use merge-reviewed-pull-request; it rechecks readiness and pins the reviewed head.",
             }
-          : { status: "blocked", reason: "CI must finish successfully before an immediate merge." };
+          : { status: "blocked", reason: "The PR head changed; review the new changes." };
       }
 
       const protection = pr.baseRef?.branchProtectionRule;
@@ -169,7 +166,7 @@ export default defineTool({
             {
               input: {
                 pullRequestId: pr.id,
-                expectedHeadOid: pr.headRefOid,
+                expectedHeadOid: decision.headSha,
                 mergeMethod: "SQUASH",
               },
               request: { signal: ctx.abortSignal },
