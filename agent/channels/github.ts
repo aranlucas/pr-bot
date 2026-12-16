@@ -16,6 +16,12 @@ const automaticReview = z.object({
 
 const currentReviewCandidate = automaticReview.extend({ head: z.object({ sha: z.string() }) });
 
+// Only people with a standing relationship to the repository can start a turn.
+// The signed webhook comment carries the association, so this costs no API call.
+const trustedCommenter = z.object({
+  author_association: z.enum(["OWNER", "MEMBER", "COLLABORATOR"]),
+});
+
 const reviewPage = z.array(
   z.object({
     user: z.object({ login: z.string() }).nullable(),
@@ -62,6 +68,10 @@ export default githubChannel({
   events: githubEvents,
   async onComment(ctx, comment) {
     if (!new RegExp(`@${botName}(?=$|[^A-Za-z0-9_-])`, "iu").test(comment.body)) {
+      return null;
+    }
+
+    if (!trustedCommenter.safeParse(comment.raw).success) {
       return null;
     }
 

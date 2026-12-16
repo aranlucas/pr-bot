@@ -42,7 +42,10 @@ export default defineTool({
       // SDK 1.18's review tool omits commit_id. Use its Octokit client to
       // bind this write to the checked head even if a push wins the race.
       const { owner, repo, pullNumber, event, body, comments } = input;
-      const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, owner, repo }));
+
+      const octokit = createOctokit(
+        await githubToken({ toolName: ctx.toolName, owner, repo }, "write"),
+      );
 
       ctx.abortSignal.throwIfAborted();
 

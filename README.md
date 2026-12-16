@@ -38,6 +38,10 @@ check, not proof that the production snapshot is ready.
 `.claude/skills` during install. Keep its exact permission version in
 `pnpm-workspace.yaml` aligned when upgrading it.
 
+`@vercel/connect` is a direct dependency because the GitHub Tools extension
+imports it through `@github-tools/sdk/connect`. It is only an optional peer
+there, so pnpm drops it from a refreshed lockfile unless it is declared here.
+
 ## Agent structure
 
 The layout follows the
@@ -62,7 +66,12 @@ Shared helpers live in `agent/lib/`, imported as
 ## What starts a turn
 
 - A comment on an issue or PR containing `@aranlucas-pr-bot`. This is a plain-text
-  invocation alias, independent of the App's actual account slug.
+  invocation alias, independent of the App's actual account slug. Only the
+  repository owner, organization members, and collaborators can start a turn
+  this way. The signed webhook's `author_association` decides, and other
+  mentions are ignored without a reply. GitHub can report a private
+  organization membership as `CONTRIBUTOR`; make the membership public or add
+  the person as a collaborator.
 - An open, non-draft PR opened, reopened, marked ready, or updated with commits
   (`opened`, `reopened`, `ready_for_review`, `synchronize`).
 
@@ -106,13 +115,18 @@ to the checked SHA. A later push can leave a review on an older commit, but
 cannot redirect it to unreviewed code.
 
 Direct squash merges require an eligible assessment of the current head,
-complete readiness evidence, and no bot-authored commits. The request pins the
-reviewed SHA, so a later push makes GitHub reject it. Failed or ambiguous writes
-require fresh state and reassessment before retrying. The bot cannot create
-branches or PRs, and a human must review and merge PRs containing its commits.
+complete readiness evidence, at least one completed successful check run or
+commit status, a head branch in the same repository, and no bot-authored
+commits. The request pins the reviewed SHA, so a later push makes GitHub reject
+it. Failed or ambiguous writes require fresh state and reassessment before
+retrying. The bot cannot create branches or PRs, and a human must review and
+merge PRs containing its commits.
 
 Pending CI permits a clean approval and GitHub auto-merge queueing when other
-evidence suffices; it never permits an immediate merge. Queueing requires:
+evidence suffices; it never permits an immediate merge. A head with no CI, or
+with only neutral and skipped checks, gets no bot approval, queueing, or merge.
+Neither does a head in a fork: anyone can open one, so a human merges it.
+Queueing requires:
 
 - **Allow auto-merge** in the repository.
 - A branch protection rule requiring at least one approval and **Dismiss stale
@@ -151,7 +165,12 @@ low reasoning, but the router and provider must forward and honor it. The
 [reliability notes](docs/reliability-research.md#model-routing-and-invocation-budget)
 record an observed forwarding gap and the validation needed before tuning.
 
-Installation tokens are selected per target repository. Unscoped GitHub calls
+Installation tokens are selected per target repository and cover only that
+repository. Reads get read-only permissions. Only the extension's write tools
+and the bot's merge, review, and auto-merge writes get write permissions, within
+the App's grant. Extension reads can still name another repository the App is
+installed on: extension 0.9 applies approval overrides only to write tools, and
+its token callback receives no session to check against. Unscoped GitHub calls
 without `owner` and `repo` fail. Account checks use authenticated `GET /app`, not
 the mention alias. Only successful App identity reads are cached; restart the
 process after changing the App slug.
@@ -209,7 +228,7 @@ Deployment Protection.
 
 ```sh
 pnpm exec eve link --project pr-bot --non-interactive
-# Set the environment variables in Vercel. Use Node.js 24.
+# Set the environment variables in Vercel. Use Node.js 26.
 pnpm exec eve deploy
 ```
 
@@ -272,6 +291,8 @@ compiles with disposable credentials and skips sandbox prewarming; it does not
 validate deployment or production sandbox provisioning. Extension writes are
 restricted to the signed webhook's repository; cross-repository reads remain
 available. Label, PR, summary, reply, and reviewer writes must also name the
-signed PR, and file fixes may only commit to its head branch when that branch
-is in the same repository, never to the default branch or a fork. Repository installation discovery is refreshed for token selection,
+signed PR. Comment edits and deletions may only touch the bot's own comments on
+that PR, read fresh from GitHub. File fixes may only commit to its head branch
+when that branch is in the same repository, never to the default branch or a
+fork. Repository installation discovery is refreshed for token selection,
 while Octokit retains responsibility for caching installation tokens.

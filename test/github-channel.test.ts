@@ -37,6 +37,28 @@ const envelope = {
   sender: { id: 10, login: "author", type: "User" },
 };
 
+/** A mention comment; `null` omits `author_association`, which the trust gate reads. */
+function mention(body: string, association: string | null = "OWNER") {
+  return {
+    id: 1,
+    body,
+    user: envelope.sender,
+    ...(association !== null && { author_association: association }),
+  };
+}
+
+function prMentionEvent(association: string | null) {
+  return JSON.stringify({
+    ...envelope,
+    action: "created",
+    issue: {
+      number: 7,
+      pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
+    },
+    comment: mention("@aranlucas-pr-bot review", association),
+  });
+}
+
 const submittedReview = {
   user: { login: "patchling-pr[bot]" },
   commit_id: "head",
@@ -454,7 +476,7 @@ describe("native GitHub webhook integration", () => {
           number: 7,
           pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
         },
-        comment: { id: 1, body: "@aranlucas-pr-bot review again", user: envelope.sender },
+        comment: mention("@aranlucas-pr-bot review again"),
       }),
     );
 
@@ -548,7 +570,7 @@ describe("native GitHub webhook integration", () => {
           labels: [{ name: "pr-bot:paused" }],
           pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
         },
-        comment: { id: 1, body: "@aranlucas-pr-bot review only", user: envelope.sender },
+        comment: mention("@aranlucas-pr-bot review only"),
       }),
     );
 
@@ -573,10 +595,9 @@ describe("native GitHub webhook integration", () => {
         action: "created",
         pull_request: { number: 7, head: { sha: "head" }, base: { sha: "base" } },
         comment: {
+          ...mention("@aranlucas-pr-bot explain this finding"),
           id: 12,
           in_reply_to_id: 10,
-          body: "@aranlucas-pr-bot explain this finding",
-          user: envelope.sender,
           path: "app.ts",
         },
       }),
@@ -590,6 +611,54 @@ describe("native GitHub webhook integration", () => {
       "review_thread",
     );
   });
+
+  test.each(["OWNER", "MEMBER", "COLLABORATOR"])(
+    "a mention from an %s starts a turn",
+    async (association) => {
+      const f = fixture();
+
+      await f.dispatch("issue_comment", prMentionEvent(association));
+
+      assert.lengthOf(f.deliveries, 1);
+      assert.strictEqual(f.deliveries[0].address, "repo:123:pull:7");
+    },
+  );
+
+  test.each(["CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE", "MANNEQUIN", null])(
+    "a mention from author association %s starts no turn and reads nothing",
+    async (association) => {
+      const f = fixture();
+      const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
+      assert.ok(fetch);
+      const paths: string[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+        paths.push(new URL(input instanceof Request ? input.url : input.toString()).pathname);
+
+        return fetch(input, init);
+      });
+
+      const issueMention = await f.dispatch("issue_comment", prMentionEvent(association));
+
+      const threadMention = await f.dispatch(
+        "pull_request_review_comment",
+        JSON.stringify({
+          ...envelope,
+          action: "created",
+          pull_request: { number: 7, head: { sha: "head" }, base: { sha: "base" } },
+          comment: {
+            ...mention("@aranlucas-pr-bot fix this finding", association),
+            id: 12,
+            in_reply_to_id: 10,
+            path: "app.ts",
+          },
+        }),
+      );
+
+      assert.deepEqual([issueMention.status, threadMention.status], [200, 200]);
+      assert.lengthOf(f.deliveries, 0);
+      assert.deepEqual(paths, []);
+    },
+  );
 });
 
 test("a mention cannot start a review on a draft PR", async () => {
@@ -639,7 +708,7 @@ test("a mention cannot start a review on a draft PR", async () => {
         number: 7,
         pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
       },
-      comment: { id: 1, body: "@aranlucas-pr-bot review", user: envelope.sender },
+      comment: mention("@aranlucas-pr-bot review"),
     }),
   );
 

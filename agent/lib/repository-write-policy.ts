@@ -1,7 +1,7 @@
 import { createOctokit } from "@github-tools/sdk";
 import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
 import { z } from "zod";
-import { githubToken } from "@/github";
+import { githubBotLogin, githubToken } from "@/github";
 import { currentPullRequest, samePullRequest } from "@/github-context";
 
 const invocation = z.object({
@@ -20,12 +20,19 @@ const pullRequestWrite = z.union([
 
 const fileWrite = repository.extend({ branch: z.string().min(1) });
 
+const commentWrite = repository.extend({ commentId: z.number() });
+
 const headBranch = z.object({
   state: z.string(),
   head: z.object({
     ref: z.string(),
     repo: z.object({ full_name: z.string() }).nullable(),
   }),
+});
+
+const issueComment = z.object({
+  user: z.object({ login: z.string() }).nullable(),
+  issue_url: z.string(),
 });
 
 function blocked(reason: string): ApprovalStatus {
@@ -81,7 +88,7 @@ export async function approveFileWrite(ctx: ApprovalContext): Promise<ApprovalSt
     ctx.abortSignal.throwIfAborted();
     // SDK 1.18's getPullRequest omits the head repository; its public Octokit
     // client returns it, so fork heads can be told apart from same-repo branches.
-    const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }));
+    const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }, "read"));
 
     const { data } = await octokit.rest.pulls.get({
       owner: target.owner,
@@ -109,5 +116,52 @@ export async function approveFileWrite(ctx: ApprovalContext): Promise<ApprovalSt
     return "not-applicable";
   } catch {
     return blocked("the PR's head branch could not be verified.");
+  }
+}
+
+// updatePullRequestComment and deletePullRequestComment take any issue comment ID
+// in the repository. The bot only maintains its own summary on the signed PR, so
+// a comment written by someone else, or on another issue or PR, is never touched.
+export async function approveOwnCommentWrite(ctx: ApprovalContext): Promise<ApprovalStatus> {
+  const target = currentPullRequest(ctx);
+  const input = commentWrite.safeParse(ctx.toolInput);
+
+  if (
+    !target ||
+    !input.success ||
+    !samePullRequest(target, { ...input.data, pullNumber: target.pullNumber })
+  ) {
+    return blocked("change only the bot's comments on the signed webhook's pull request.");
+  }
+
+  try {
+    ctx.abortSignal.throwIfAborted();
+    const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }, "read"));
+
+    const [{ data }, botLogin] = await Promise.all([
+      octokit.rest.issues.getComment({
+        owner: target.owner,
+        repo: target.repo,
+        comment_id: input.data.commentId,
+        request: { signal: ctx.abortSignal },
+      }),
+      githubBotLogin(),
+    ]);
+
+    const comment = issueComment.parse(data);
+
+    ctx.abortSignal.throwIfAborted();
+
+    if (comment.user?.login.toLowerCase() !== botLogin) {
+      return blocked("only the bot's own comments can be changed.");
+    }
+
+    if (!comment.issue_url.endsWith(`/issues/${target.pullNumber}`)) {
+      return blocked("the comment belongs to another issue or pull request.");
+    }
+
+    return "not-applicable";
+  } catch {
+    return blocked("the comment's author and pull request could not be verified.");
   }
 }

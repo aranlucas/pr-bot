@@ -25,6 +25,7 @@ const ctx: ToolContext = {
 
 test("the mounted extension publishes replies and pause controls through the GitHub App", async () => {
   const calls: string[] = [];
+  const tokenRequests: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
     calls.push(`${init?.method ?? "GET"} ${path}`);
@@ -38,6 +39,7 @@ test("the mounted extension publishes replies and pause controls through the Git
 
     if (path === "/app/installations/99/access_tokens") {
       assert.ok(authorization?.startsWith("bearer ey"));
+      tokenRequests.push(JSON.parse(z.string().parse(init?.body)));
 
       return Promise.resolve(
         Response.json({
@@ -177,4 +179,20 @@ test("the mounted extension publishes replies and pause controls through the Git
   // Repository discovery remains scoped to the requested repository.
   assert.ok(calls.includes("GET /repos/acme/app/installation"));
   assert.ok(!calls.some((call) => call.includes("/repos/") && !call.includes("/repos/acme/app/")));
+  // Write tools get write permissions, for that repository alone.
+  assert.isNotEmpty(tokenRequests);
+
+  for (const request of tokenRequests) {
+    assert.deepEqual(request, {
+      repositories: ["app"],
+      permissions: {
+        metadata: "read",
+        contents: "write",
+        issues: "write",
+        pull_requests: "write",
+        checks: "read",
+        statuses: "read",
+      },
+    });
+  }
 }, 15_000);

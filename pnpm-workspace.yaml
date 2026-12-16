@@ -14,6 +14,9 @@ minimumReleaseAgeExclude:
   - "@vitest/spy@5.0.5"
   - vitest@5.0.5
   - "@github-tools/eve-extension@0.9.0"
+overrides:
+  # eve 0.82.0 pins undici 8.10.2 exactly, and eve 1.x is a framework major.
+  "undici@>=8.0.0 <8.12.2": ^8.12.2
 skills:
   dirs:
     - .agents/skills

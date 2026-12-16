@@ -1,3 +1,4 @@
+import { createOctokit } from "@github-tools/sdk";
 import { executeGithubEveTool } from "@github-tools/sdk/eve-runtime";
 import type { ApprovalContext } from "eve/tools/approval";
 import { z } from "zod";
@@ -19,6 +20,16 @@ const pullRequest = z.object({
   merged: z.boolean(),
   draft: z.boolean(),
   mergeable: z.boolean().nullable(),
+});
+
+// GitHub's REST shape, which unlike the SDK's carries the head repository.
+const finalPullRequest = z.object({
+  state: z.string(),
+  merged: z.boolean(),
+  draft: z.boolean(),
+  mergeable: z.boolean().nullable(),
+  head: z.object({ sha: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
+  base: z.object({ ref: z.string() }),
 });
 
 const review = z.object({
@@ -152,6 +163,24 @@ export async function approveMerge(
       return denied("CI is pending or unsuccessful.");
     }
 
+    // With no CI, or only neutral and skipped checks, every check above passes
+    // vacuously. Approval and queueing may count a running check; the bot's own
+    // merge needs one that completed successfully.
+    const outcomes = [
+      ...checkRuns.checkRuns.map((run) =>
+        run.status === "completed" ? run.conclusion : "pending",
+      ),
+      ...combinedStatus.statuses.map((status) => status.state),
+    ];
+
+    if (
+      !outcomes.some(
+        (outcome) => outcome === "success" || (allowPendingChecks && outcome === "pending"),
+      )
+    ) {
+      return denied("CI has no passing check; leave merging to a human.");
+    }
+
     const commits = comparison.parse(
       await executeGithubEveTool(
         "compareCommits",
@@ -179,13 +208,30 @@ export async function approveMerge(
 
     ctx.abortSignal.throwIfAborted();
 
-    const final = pullRequest.parse(
-      await executeGithubEveTool("getPullRequest", { ...target }, options),
-    );
+    // SDK 1.18's getPullRequest omits the head repository; its public Octokit
+    // client returns it, so this freshness read also tells fork heads apart.
+    const { data } = await createOctokit(
+      await githubToken({ toolName: ctx.toolName, ...target }, "read"),
+    ).rest.pulls.get({
+      owner: target.owner,
+      repo: target.repo,
+      pull_number: target.pullNumber,
+      request: { signal: ctx.abortSignal },
+    });
+
+    const final = finalPullRequest.parse(data);
+
+    // Anyone can open a PR from a fork, so the bot never approves, queues, or
+    // merges a fork head on its own judgment. A deleted fork has no head repo.
+    if (
+      final.head.repo?.full_name.toLowerCase() !== `${target.owner}/${target.repo}`.toLowerCase()
+    ) {
+      return denied("fork heads need a human merge.");
+    }
 
     if (
-      final.headSha !== pr.headSha ||
-      final.base !== pr.base ||
+      final.head.sha !== pr.headSha ||
+      final.base.ref !== pr.base ||
       final.state !== "open" ||
       final.merged ||
       final.draft ||

@@ -11,12 +11,20 @@ honor its STOP conditions, and update your row when done.
 | Plan | Title                                                                  | Priority | Effort | Depends on | Status                       |
 | ---- | ---------------------------------------------------------------------- | -------- | ------ | ---------- | ---------------------------- |
 | 001  | Bind PR-scoped extension writes to the signed PR and head branch       | P1       | M      | —          | DONE (shipped with this run) |
-| 002  | Require a trusted commenter before a mention starts a turn             | P1       | S      | —          | TODO                         |
-| 003  | Bind comment-ID writes to the bot's own comments on the signed PR      | P2       | S      | 001        | TODO                         |
-| 004  | Deny bot merges of fork heads and untrusted authors                    | P2       | M      | —          | TODO                         |
+| 002  | Require a trusted commenter before a mention starts a turn             | P1       | S      | —          | DONE                         |
+| 003  | Bind comment-ID writes to the bot's own comments on the signed PR      | P2       | S      | 001        | DONE                         |
+| 004  | Deny bot merges of fork heads and untrusted authors                    | P2       | M      | —          | DONE (author gate deferred)  |
 | 005  | Spike: deterministic next-action state for the PR summary (ROADMAP #1) | P3       | M      | —          | TODO                         |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
+
+## Plan 004: author gate deferred
+
+The fork-head gate shipped, with a CI-evidence gate that answers the plan's
+zero-CI question (see `docs/review-design.md`). The author gate hit its STOP
+condition: the bot has merged a Dependabot PR whose author association is
+`CONTRIBUTOR` (aranlucas/lucas-kit#25), so denying non-members would change
+existing behavior. The maintainer decides whether to add it.
 
 ## Why plan 001 was shipped
 

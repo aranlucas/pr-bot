@@ -50,6 +50,11 @@ const assessment = {
   rationale: "Documentation correction with no runtime effects; all changed files reviewed.",
 } satisfies z.infer<typeof assessmentInput>;
 
+/** Any request but a read or minting a token. */
+function isWrite(call: string): boolean {
+  return !call.startsWith("GET ") && call !== "POST /app/installations/99/access_tokens";
+}
+
 function unexpected(): never {
   throw new Error("Unexpected fixture operation");
 }
@@ -90,7 +95,11 @@ const fixturePr = z.object({
   merged: z.boolean(),
   draft: z.boolean(),
   mergeable: z.boolean().nullable(),
-  head: z.object({ ref: z.string(), sha: z.string() }),
+  head: z.object({
+    ref: z.string(),
+    sha: z.string(),
+    repo: z.object({ full_name: z.string() }).nullable(),
+  }),
   base: z.object({ ref: z.string() }),
 });
 
@@ -154,7 +163,7 @@ async function fixture() {
     merged: false,
     draft: false,
     mergeable: true,
-    head: { ref: "feature", sha },
+    head: { ref: "feature", sha, repo: { full_name: "policy/app" } },
     base: { ref: "main" },
   };
 
@@ -231,9 +240,17 @@ async function fixture() {
     if (path === "/app/installations/99/access_tokens") {
       assert.ok(authorization?.startsWith("bearer ey"));
 
+      // Every token is scoped to the one repository; only writes may write.
+      const scope = z
+        .object({
+          repositories: z.tuple([z.literal("app")]),
+          permissions: z.object({ contents: z.enum(["read", "write"]) }),
+        })
+        .parse(JSON.parse(z.string().parse(init?.body)));
+
       return Promise.resolve(
         Response.json({
-          token: "policy-token",
+          token: `policy-${scope.permissions.contents}-token`,
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
           permissions: {},
           repository_selection: "all",
@@ -241,7 +258,10 @@ async function fixture() {
       );
     }
 
-    assert.strictEqual(authorization, "token policy-token");
+    assert.strictEqual(
+      authorization,
+      method === "GET" ? "token policy-read-token" : "token policy-write-token",
+    );
 
     if (path === data.failPath) {
       return Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
@@ -665,7 +685,7 @@ test.each([
   }
 
   if (condition === "changed during checks") {
-    f.data.finalPr = { ...f.data.pr, head: { ref: "feature", sha: "b".repeat(40) } };
+    f.data.finalPr = { ...f.data.pr, head: { ...f.data.pr.head, sha: "b".repeat(40) } };
   }
 
   const status = await f.merge();
@@ -674,22 +694,68 @@ test.each([
   assert.ok(f.calls.every((call) => !call.startsWith("PUT ")));
 });
 
-test.each(["neutral", "skipped", "no CI"])(
-  "permits %s without treating an absent legacy status as pending CI",
-  async (signals) => {
+test.each(["neutral", "skipped"])(
+  "permits a %s check beside a passing one without treating an absent legacy status as pending CI",
+  async (conclusion) => {
     const f = await fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
-
-    if (signals === "no CI") {
-      f.data.checkRuns = [];
-      f.data.checkTotal = 0;
-    } else {
-      f.data.checkRuns[0].conclusion = signals;
-    }
+    f.data.checkRuns.push({ id: 2, name: "optional", status: "completed", conclusion });
+    f.data.checkTotal = 2;
 
     assert.strictEqual(await f.merge(), "not-applicable");
   },
 );
+
+test("a passing commit status is CI evidence without check runs", async () => {
+  const f = await fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  f.data.checkRuns = [];
+  f.data.checkTotal = 0;
+  f.data.statuses = [{ context: "ci", state: "success" }];
+  f.data.statusTotal = 1;
+  f.data.statusState = "success";
+
+  assert.strictEqual(await f.merge(), "not-applicable");
+});
+
+test.each(["no CI", "only neutral checks", "only skipped checks"])(
+  "%s is not CI evidence for merging, approving, or queueing",
+  async (condition) => {
+    const f = await fixture();
+    await recordAssessment.execute({ ...assessment }, ctx);
+
+    if (condition === "no CI") {
+      f.data.checkRuns = [];
+      f.data.checkTotal = 0;
+    } else {
+      f.data.checkRuns[0].conclusion = condition === "only neutral checks" ? "neutral" : "skipped";
+    }
+
+    const reason = "CI has no passing check";
+    assert.include(z.object({ reason: z.string() }).parse(await f.merge()).reason, reason);
+    assert.include(z.object({ reason: z.string() }).parse(await f.approve()).reason, reason);
+    assert.include(z.object({ reason: z.string() }).parse(await f.queue()).reason, reason);
+    assert.deepEqual(f.mutations, []);
+    assert.deepEqual(f.calls.filter(isWrite), []);
+  },
+);
+
+test.each([
+  { head: "a fork", repo: { full_name: "stranger/app" } },
+  { head: "a deleted fork", repo: null },
+])("a head in $head is never merged, approved, or queued", async ({ repo }) => {
+  const f = await fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  f.data.pr.head.repo = repo;
+  f.data.finalPr.head.repo = repo;
+
+  const reason = "fork heads need a human merge";
+  assert.include(z.object({ reason: z.string() }).parse(await f.merge()).reason, reason);
+  assert.include(z.object({ reason: z.string() }).parse(await f.approve()).reason, reason);
+  assert.include(z.object({ reason: z.string() }).parse(await f.queue()).reason, reason);
+  assert.deepEqual(f.mutations, []);
+  assert.deepEqual(f.calls.filter(isWrite), []);
+});
 
 test("an unsigned invocation cannot record an assessment", async () => {
   await expect(
