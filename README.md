@@ -111,13 +111,18 @@ to the checked SHA. A later push can leave a review on an older commit, but
 cannot redirect it to unreviewed code.
 
 Direct squash merges require an eligible assessment of the current head,
-complete readiness evidence, and no bot-authored commits. The request pins the
-reviewed SHA, so a later push makes GitHub reject it. Failed or ambiguous writes
-require fresh state and reassessment before retrying. The bot cannot create
-branches or PRs, and a human must review and merge PRs containing its commits.
+complete readiness evidence, at least one completed successful check run or
+commit status, a head branch in the same repository, and no bot-authored
+commits. The request pins the reviewed SHA, so a later push makes GitHub reject
+it. Failed or ambiguous writes require fresh state and reassessment before
+retrying. The bot cannot create branches or PRs, and a human must review and
+merge PRs containing its commits.
 
 Pending CI permits a clean approval and GitHub auto-merge queueing when other
-evidence suffices; it never permits an immediate merge. Queueing requires:
+evidence suffices; it never permits an immediate merge. A head with no CI, or
+with only neutral and skipped checks, gets no bot approval, queueing, or merge.
+Neither does a head in a fork: anyone can open one, so a human merges it.
+Queueing requires:
 
 - **Allow auto-merge** in the repository.
 - A branch protection rule requiring at least one approval and **Dismiss stale

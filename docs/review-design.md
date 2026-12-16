@@ -50,6 +50,17 @@ unattended webhook turns; deterministic predicates deny disallowed reviews and
 merges without asking a person. Capability exclusions and GitHub permissions
 limit authority even if the model misjudges repository content.
 
+Every CI condition used to pass vacuously in a repository with no CI, or with
+only neutral and skipped checks, so a model assessment alone could merge. The
+merge gate now needs at least one completed successful check run or commit
+status before a direct merge. Approval and queueing also accept a check that is
+still running: queueing hands the merge to GitHub only while branch protection
+still blocks it, and the bot's own merge needs a completed success. Fork heads
+are never approved, queued, or merged, because anyone can open one and PR text
+is the main prompt-injection channel. The PR author's `author_association` is
+not gated: the bot has merged a Dependabot PR (aranlucas/lucas-kit#25, author
+association `CONTRIBUTOR`), so that rule is the maintainer's call.
+
 File fixes use `createOrUpdateFile`, one commit per call, and are checked by CI
 after committing. The tool commits to the default branch when `branch` is
 omitted, so its approval gate requires the current PR's head branch, read fresh
