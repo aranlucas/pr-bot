@@ -282,6 +282,8 @@ compiles with disposable credentials and skips sandbox prewarming; it does not
 validate deployment or production sandbox provisioning. Extension writes are
 restricted to the signed webhook's repository; cross-repository reads remain
 available. Label, PR, summary, reply, and reviewer writes must also name the
-signed PR, and file fixes may only commit to its head branch when that branch
-is in the same repository, never to the default branch or a fork. Repository installation discovery is refreshed for token selection,
+signed PR. Comment edits and deletions may only touch the bot's own comments on
+that PR, read fresh from GitHub. File fixes may only commit to its head branch
+when that branch is in the same repository, never to the default branch or a
+fork. Repository installation discovery is refreshed for token selection,
 while Octokit retains responsibility for caching installation tokens.

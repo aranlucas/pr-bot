@@ -3,11 +3,7 @@ import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
 import { github } from "@github-tools/eve-extension/tools";
 import githubMount from "../agent/extensions/github.js";
 
-const repositoryWrites = [
-  "createLabel",
-  "updatePullRequestComment",
-  "deletePullRequestComment",
-] as const;
+const commentWrites = ["updatePullRequestComment", "deletePullRequestComment"] as const;
 
 const pullNumberWrites = [
   "updatePullRequest",
@@ -19,9 +15,10 @@ const pullNumberWrites = [
 const issueNumberWrites = ["addLabels", "removeLabel"] as const;
 
 type Write =
-  | (typeof repositoryWrites)[number]
+  | (typeof commentWrites)[number]
   | (typeof pullNumberWrites)[number]
   | (typeof issueNumberWrites)[number]
+  | "createLabel"
   | "createOrUpdateFile";
 
 // A type alias, not an interface: ApprovalContext.toolInput needs an index signature.
@@ -103,34 +100,23 @@ async function approve(
   return policy(ctx);
 }
 
-const repositoryTargets = [
+test.each([
   { signed: signedPr, owner: "acme", repo: "app", allowed: true },
   { signed: signedPr, owner: "acme", repo: "other", allowed: false },
-];
+  { signed: signedPr, owner: "other", repo: "app", allowed: false },
+  { signed: null, owner: "acme", repo: "app", allowed: false },
+])(
+  "createLabel confines writes to the signed repository: %j",
+  async ({ signed, owner, repo, allowed }) => {
+    const result = await approve("createLabel", signed, { owner, repo });
 
-for (const tool of repositoryWrites) {
-  const cases =
-    tool === "createLabel"
-      ? [
-          ...repositoryTargets,
-          { signed: signedPr, owner: "other", repo: "app", allowed: false },
-          { signed: null, owner: "acme", repo: "app", allowed: false },
-        ]
-      : repositoryTargets;
-
-  test.each(cases)(
-    `${tool} confines writes to the signed repository: %j`,
-    async ({ signed, owner, repo, allowed }) => {
-      const result = await approve(tool, signed, { owner, repo, commentId: 1 });
-
-      if (allowed) {
-        assert.strictEqual(result, "not-applicable");
-      } else {
-        assert.deepInclude(result, { type: "denied" });
-      }
-    },
-  );
-}
+    if (allowed) {
+      assert.strictEqual(result, "not-applicable");
+    } else {
+      assert.deepInclude(result, { type: "denied" });
+    }
+  },
+);
 
 const pullRequestTargets = [
   { name: "the signed PR", signed: signedPr, owner: "acme", repo: "app", number: 7, allowed: true },
@@ -361,6 +347,101 @@ describe("createOrUpdateFile", () => {
       await approve("createOrUpdateFile", signed, { ...input, branch: "feature" }),
       { type: "denied" },
     );
+    assert.deepEqual(calls, []);
+  });
+});
+
+interface CommentFixture {
+  user: { login: string } | null;
+  issue_url: string;
+}
+
+describe.each(commentWrites)("%s", (tool) => {
+  const botSummary: CommentFixture = {
+    user: { login: "patchling-pr[bot]" },
+    issue_url: "https://api.github.com/repos/Acme/App/issues/7",
+  };
+
+  // A null comment makes the read fail with 404.
+  function stubGitHub(comment: CommentFixture | null = botSummary) {
+    const calls: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
+      const url = new URL(request instanceof Request ? request.url : request.toString());
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url.pathname}`);
+      const authorization = new Headers(init?.headers).get("authorization");
+
+      if (url.pathname === "/app") {
+        assert.ok(authorization?.startsWith("bearer ey"));
+
+        return Promise.resolve(Response.json({ id: 5335315, slug: "patchling-pr" }));
+      }
+
+      if (url.pathname === "/repos/Acme/App/installation") {
+        assert.ok(authorization?.startsWith("bearer ey"));
+
+        return Promise.resolve(Response.json({ id: 31 }));
+      }
+
+      if (url.pathname === "/app/installations/31/access_tokens") {
+        return Promise.resolve(
+          Response.json({
+            token: "write-policy-token",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+            permissions: {},
+            repository_selection: "selected",
+          }),
+        );
+      }
+
+      if (url.pathname === "/repos/Acme/App/issues/comments/55") {
+        assert.strictEqual(authorization, "token write-policy-token");
+
+        return Promise.resolve(
+          comment
+            ? Response.json(comment)
+            : Response.json({ message: "Not Found" }, { status: 404 }),
+        );
+      }
+
+      throw new Error(`Unexpected API path: ${method} ${url.pathname}`);
+    });
+
+    return calls;
+  }
+
+  const input = { owner: "acme", repo: "app", commentId: 55 };
+
+  test("changes the bot's own comment on the signed PR", async () => {
+    const calls = stubGitHub();
+
+    assert.strictEqual(await approve(tool, signedPr, input), "not-applicable");
+    assert.include(calls, "GET /repos/Acme/App/issues/comments/55");
+  });
+
+  test.each([
+    { name: "a person's comment", comment: { ...botSummary, user: { login: "maintainer" } } },
+    { name: "a deleted account's comment", comment: { ...botSummary, user: null } },
+    {
+      name: "the bot's comment on another PR",
+      comment: { ...botSummary, issue_url: "https://api.github.com/repos/Acme/App/issues/17" },
+    },
+    { name: "a comment that cannot be read", comment: null },
+  ])("denies $name", async ({ comment }) => {
+    stubGitHub(comment);
+
+    assert.deepInclude(await approve(tool, signedPr, input), { type: "denied" });
+  });
+
+  test.each([
+    { name: "another repository", signed: signedPr, target: { ...input, repo: "other" } },
+    { name: "an issue conversation", signed: { repository: "Acme/App", kind: "issue" as const } },
+    { name: "an unsigned session", signed: null },
+  ])("denies $name without reading GitHub", async ({ signed, target = input }) => {
+    const calls = stubGitHub();
+
+    assert.deepInclude(await approve(tool, signed, target), { type: "denied" });
     assert.deepEqual(calls, []);
   });
 });

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { githubToken } from "@/github";
 import {
   approveFileWrite,
+  approveOwnCommentWrite,
   approvePullRequestWrite,
   approveRepositoryWrite,
 } from "@/repository-write-policy";
@@ -37,8 +38,8 @@ export default githubExtension({
     removeLabel: { approval: approvePullRequestWrite },
     createLabel: { approval: approveRepositoryWrite },
     updatePullRequest: { approval: approvePullRequestWrite },
-    updatePullRequestComment: { approval: approveRepositoryWrite },
-    deletePullRequestComment: { approval: approveRepositoryWrite },
+    updatePullRequestComment: { approval: approveOwnCommentWrite },
+    deletePullRequestComment: { approval: approveOwnCommentWrite },
     replyToReviewComment: { approval: approvePullRequestWrite },
     requestReviewers: { approval: approvePullRequestWrite },
 
