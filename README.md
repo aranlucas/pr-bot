@@ -224,7 +224,7 @@ Deployment Protection.
 
 ```sh
 pnpm exec eve link --project pr-bot --non-interactive
-# Set the environment variables in Vercel. Use Node.js 24.
+# Set the environment variables in Vercel. Use Node.js 26.
 pnpm exec eve deploy
 ```
 
