@@ -231,9 +231,17 @@ async function fixture() {
     if (path === "/app/installations/99/access_tokens") {
       assert.ok(authorization?.startsWith("bearer ey"));
 
+      // Every token is scoped to the one repository; only writes may write.
+      const scope = z
+        .object({
+          repositories: z.tuple([z.literal("app")]),
+          permissions: z.object({ contents: z.enum(["read", "write"]) }),
+        })
+        .parse(JSON.parse(z.string().parse(init?.body)));
+
       return Promise.resolve(
         Response.json({
-          token: "policy-token",
+          token: `policy-${scope.permissions.contents}-token`,
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
           permissions: {},
           repository_selection: "all",
@@ -241,7 +249,10 @@ async function fixture() {
       );
     }
 
-    assert.strictEqual(authorization, "token policy-token");
+    assert.strictEqual(
+      authorization,
+      method === "GET" ? "token policy-read-token" : "token policy-write-token",
+    );
 
     if (path === data.failPath) {
       return Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));

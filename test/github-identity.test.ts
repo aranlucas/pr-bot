@@ -71,3 +71,71 @@ test("repository token selection follows a changed App installation in a warm pr
     "/app/installations/100/access_tokens",
   ]);
 });
+
+const readPermissions = {
+  metadata: "read",
+  contents: "read",
+  issues: "read",
+  pull_requests: "read",
+  checks: "read",
+  statuses: "read",
+};
+
+const writePermissions = {
+  ...readPermissions,
+  contents: "write",
+  issues: "write",
+  pull_requests: "write",
+};
+
+test.each([
+  { name: "an extension read", toolName: "getIssue", access: undefined, want: readPermissions },
+  {
+    name: "an extension write",
+    toolName: "addPullRequestComment",
+    access: undefined,
+    want: writePermissions,
+  },
+  {
+    name: "a direct caller that writes",
+    toolName: "merge-reviewed-pull-request",
+    access: "write" as const,
+    want: writePermissions,
+  },
+  {
+    name: "an unknown tool name",
+    toolName: "merge-reviewed-pull-request",
+    access: undefined,
+    want: readPermissions,
+  },
+])(
+  "$name gets a token for the target repository alone, with only the permissions it needs",
+  async ({ toolName, access, want }) => {
+    const { githubToken } = await import("../agent/lib/github.js");
+    const bodies: unknown[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+
+      if (url.pathname === "/repos/Acme/App/installation") {
+        return Promise.resolve(Response.json({ id: 99 }));
+      }
+
+      assert.strictEqual(url.pathname, "/app/installations/99/access_tokens");
+      bodies.push(JSON.parse(z.string().parse(init?.body)));
+
+      return Promise.resolve(
+        Response.json({
+          token: "scoped-token",
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        }),
+      );
+    });
+
+    assert.strictEqual(
+      await githubToken({ toolName, owner: "Acme", repo: "App" }, access),
+      "scoped-token",
+    );
+    assert.deepEqual(bodies, [{ repositories: ["App"], permissions: want }]);
+  },
+);

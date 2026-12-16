@@ -156,7 +156,12 @@ low reasoning, but the router and provider must forward and honor it. The
 [reliability notes](docs/reliability-research.md#model-routing-and-invocation-budget)
 record an observed forwarding gap and the validation needed before tuning.
 
-Installation tokens are selected per target repository. Unscoped GitHub calls
+Installation tokens are selected per target repository and cover only that
+repository. Reads get read-only permissions. Only the extension's write tools
+and the bot's merge, review, and auto-merge writes get write permissions, within
+the App's grant. Extension reads can still name another repository the App is
+installed on: extension 0.9 applies approval overrides only to write tools, and
+its token callback receives no session to check against. Unscoped GitHub calls
 without `owner` and `repo` fail. Account checks use authenticated `GET /app`, not
 the mention alias. Only successful App identity reads are cached; restart the
 process after changing the App slug.

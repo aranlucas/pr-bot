@@ -33,7 +33,9 @@ export default defineTool({
     try {
       // SDK 1.18's merge tool omits `sha`, and its extension cannot override execution.
       // Its public Octokit client supplies the missing atomic precondition.
-      const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...input }));
+      const octokit = createOctokit(
+        await githubToken({ toolName: ctx.toolName, ...input }, "write"),
+      );
 
       ctx.abortSignal.throwIfAborted();
 

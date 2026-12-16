@@ -63,7 +63,10 @@ export default defineTool({
 
     try {
       ctx.abortSignal.throwIfAborted();
-      const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }));
+
+      const octokit = createOctokit(
+        await githubToken({ toolName: ctx.toolName, ...target }, "write"),
+      );
 
       const state = autoMergeState.safeParse(
         await octokit.graphql(

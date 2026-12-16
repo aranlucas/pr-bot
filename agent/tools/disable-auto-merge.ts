@@ -18,7 +18,10 @@ export default defineTool({
     try {
       // SDK 1.18 exposes neither auto-merge mutation; use its public client.
       ctx.abortSignal.throwIfAborted();
-      const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }));
+
+      const octokit = createOctokit(
+        await githubToken({ toolName: ctx.toolName, ...target }, "write"),
+      );
 
       const state = z
         .object({
