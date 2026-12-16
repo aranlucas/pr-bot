@@ -62,7 +62,12 @@ Shared helpers live in `agent/lib/`, imported as
 ## What starts a turn
 
 - A comment on an issue or PR containing `@aranlucas-pr-bot`. This is a plain-text
-  invocation alias, independent of the App's actual account slug.
+  invocation alias, independent of the App's actual account slug. Only the
+  repository owner, organization members, and collaborators can start a turn
+  this way. The signed webhook's `author_association` decides, and other
+  mentions are ignored without a reply. GitHub can report a private
+  organization membership as `CONTRIBUTOR`; make the membership public or add
+  the person as a collaborator.
 - An open, non-draft PR opened, reopened, marked ready, or updated with commits
   (`opened`, `reopened`, `ready_for_review`, `synchronize`).
 

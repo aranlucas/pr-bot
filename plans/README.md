@@ -11,7 +11,7 @@ honor its STOP conditions, and update your row when done.
 | Plan | Title                                                                  | Priority | Effort | Depends on | Status                       |
 | ---- | ---------------------------------------------------------------------- | -------- | ------ | ---------- | ---------------------------- |
 | 001  | Bind PR-scoped extension writes to the signed PR and head branch       | P1       | M      | —          | DONE (shipped with this run) |
-| 002  | Require a trusted commenter before a mention starts a turn             | P1       | S      | —          | TODO                         |
+| 002  | Require a trusted commenter before a mention starts a turn             | P1       | S      | —          | DONE                         |
 | 003  | Bind comment-ID writes to the bot's own comments on the signed PR      | P2       | S      | 001        | TODO                         |
 | 004  | Deny bot merges of fork heads and untrusted authors                    | P2       | M      | —          | TODO                         |
 | 005  | Spike: deterministic next-action state for the PR summary (ROADMAP #1) | P3       | M      | —          | TODO                         |
