@@ -38,6 +38,10 @@ check, not proof that the production snapshot is ready.
 `.claude/skills` during install. Keep its exact permission version in
 `pnpm-workspace.yaml` aligned when upgrading it.
 
+`@vercel/connect` is a direct dependency because the GitHub Tools extension
+imports it through `@github-tools/sdk/connect`. It is only an optional peer
+there, so pnpm drops it from a refreshed lockfile unless it is declared here.
+
 ## Agent structure
 
 The layout follows the
