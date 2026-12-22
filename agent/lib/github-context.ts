@@ -1,4 +1,4 @@
-import type { SessionContext } from "eve/context";
+import type { SessionAuthContext, SessionContext } from "eve/context";
 import { z } from "zod";
 
 export const botName = "aranlucas-pr-bot";
@@ -49,8 +49,10 @@ const signedInvocation = z.object({
   attributes: z.object({ installation_id: positiveId, repository_id: positiveId }),
 });
 
-export function signedRepository(ctx: SessionContext): SignedRepository | undefined {
-  const parsed = signedInvocation.safeParse(ctx.session.auth.current);
+export function signedRepository(
+  auth: SessionAuthContext | null | undefined,
+): SignedRepository | undefined {
+  const parsed = signedInvocation.safeParse(auth);
 
   if (!parsed.success) {
     return;

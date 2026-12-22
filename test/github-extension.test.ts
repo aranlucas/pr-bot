@@ -1,27 +1,81 @@
-import { assert, test, vi } from "vitest";
-import { github } from "@github-tools/eve-extension/tools";
+import { assert, expect, test, vi } from "vitest";
+import { getCurrentAuth, type SessionAuthContext } from "eve/context";
+import type * as EveContext from "eve/context";
 import type { ToolContext } from "eve/tools";
+import { GITHUB_WRITE_TOOLS } from "@github-tools/sdk";
 import { z } from "zod";
 import githubMount from "../agent/extensions/github.js";
+import { mountedTools, unusedToolContext } from "./fixtures.js";
 
-function unexpected(): never {
-  throw new Error("Unexpected fixture operation");
-}
+// oxlint-disable-next-line anti-slop/no-module-mocking -- eve sets the running session internally and exports no test helper; e2e/compiled-turn covers the real one.
+vi.mock("eve/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof EveContext>()),
+  getCurrentAuth: vi.fn(),
+}));
+
+const signed: SessionAuthContext = {
+  authenticator: "github-webhook",
+  principalId: "github:10",
+  principalType: "user",
+  attributes: {
+    repository: "acme/app",
+    conversation_kind: "pull_request",
+    pull_request_number: "42",
+    installation_id: "99",
+    repository_id: "123",
+  },
+};
 
 const ctx: ToolContext = {
   session: {
     id: "session",
     turn: { id: "turn", sequence: 1 },
-    auth: { current: null, initiator: null },
+    auth: { current: signed, initiator: null },
   },
-  getSandbox: unexpected,
-  getToken: unexpected,
-  requireAuth: unexpected,
+  ...unusedToolContext,
   abortSignal: new AbortController().signal,
   callId: "call",
   toolName: "github__addPullRequestComment",
-  messages: [],
 };
+
+const writes = [
+  "addLabels",
+  "addPullRequestComment",
+  "createLabel",
+  "createOrUpdateFile",
+  "deletePullRequestComment",
+  "removeLabel",
+  "replyToReviewComment",
+  "requestReviewers",
+  "updatePullRequestComment",
+];
+
+test("the mounted writes are exactly the ones a policy gates", async () => {
+  assert.ok(githubMount);
+  const tools = await mountedTools(ctx.session);
+
+  // Merging, reviewing, creating or deleting branches, editing PRs, resolving
+  // threads, and setting commit statuses are withheld or gated separately. A new
+  // SDK write tool must not appear here without a policy.
+  assert.deepEqual(
+    Object.keys(tools)
+      .filter((name) => Object.hasOwn(GITHUB_WRITE_TOOLS, name))
+      .toSorted(),
+    writes,
+  );
+
+  // The call names another repository, so every policy must refuse it.
+  const context = { ...ctx, toolInput: { owner: "acme", repo: "other" } };
+
+  await Promise.all(
+    writes.map(async (name) => {
+      const approval = tools[name].approval;
+      assert.ok(approval);
+      const policy = "request" in approval ? approval.request : approval;
+      assert.deepInclude(await policy(context), { type: "denied" }, name);
+    }),
+  );
+});
 
 test("the mounted extension publishes replies and pause controls through the GitHub App", async () => {
   const calls: string[] = [];
@@ -30,12 +84,6 @@ test("the mounted extension publishes replies and pause controls through the Git
     const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
     calls.push(`${init?.method ?? "GET"} ${path}`);
     const authorization = new Headers(init?.headers).get("authorization");
-
-    if (path === "/repos/acme/app/installation") {
-      assert.ok(authorization?.startsWith("bearer ey"));
-
-      return Promise.resolve(Response.json({ id: 99 }));
-    }
 
     if (path === "/app/installations/99/access_tokens") {
       assert.ok(authorization?.startsWith("bearer ey"));
@@ -95,37 +143,9 @@ test("the mounted extension publishes replies and pause controls through the Git
     throw new Error(`Unexpected API path: ${path}`);
   });
 
-  assert.ok(githubMount);
-  const resolve = github.events["step.started"];
-  assert.ok(resolve);
+  vi.mocked(getCurrentAuth).mockReturnValue(signed);
 
-  const tools = await resolve(undefined, {
-    model: null,
-    session: ctx.session,
-    channel: { kind: "github" },
-    messages: [],
-  });
-
-  assert.ok(tools.getPullRequestContext);
-  assert.ok(tools.listCheckRuns);
-  assert.ok(tools.getCombinedStatus);
-  assert.ok(tools.addPullRequestComment);
-  assert.isUndefined(tools.mergePullRequest);
-  assert.ok(tools.createOrUpdateFile);
-  assert.isUndefined(tools.createBranch);
-  assert.isUndefined(tools.createPullRequest);
-  assert.isUndefined(tools.createPullRequestReview);
-  assert.ok(tools.replyToReviewComment);
-  assert.ok(tools.listPullRequestReviewThreads);
-  assert.ok(tools.listIssueComments);
-  assert.ok(tools.getIssue);
-  assert.ok(tools.listLabels);
-  assert.ok(tools.createLabel);
-  assert.ok(tools.addLabels);
-  assert.ok(tools.removeLabel);
-  assert.isUndefined(tools.deleteBranch);
-  assert.isUndefined(tools.resolveReviewThread);
-  assert.isUndefined(tools.updatePullRequest);
+  const tools = await mountedTools(ctx.session);
 
   const input = { owner: "acme", repo: "app", pullNumber: 42 };
 
@@ -160,32 +180,25 @@ test("the mounted extension publishes replies and pause controls through the Git
   assert.include(summary.value, "updatePullRequestComment");
   assert.include(summary.value, "commentId 1");
 
-  const failed = await tools.addPullRequestComment.execute(
-    { ...input, pullNumber: 43, body: "No concrete defects found." },
-    ctx,
-  );
-
-  // A failed post keeps GitHub's error so the model does not treat it as published.
-  assert.deepEqual(await tools.addPullRequestComment.toModelOutput?.(failed), {
-    type: "json",
-    value: failed,
-  });
-  assert.strictEqual(
-    z.object({ error: z.object({ code: z.string() }) }).parse(failed).error.code,
-    "github_tools.NOT_FOUND",
-  );
+  // A failed post throws, so eve never tells the model it was published.
+  await expect(
+    Promise.resolve(
+      tools.addPullRequestComment.execute?.(
+        { ...input, pullNumber: 43, body: "No concrete defects found." },
+        ctx,
+      ),
+    ),
+  ).rejects.toThrow("github_tools.NOT_FOUND");
 
   assert.ok(calls.includes("POST /repos/acme/app/issues/42/comments"));
   assert.ok(!calls.includes("PUT /repos/acme/app/pulls/42/merge"));
-  // Repository discovery remains scoped to the requested repository.
-  assert.ok(calls.includes("GET /repos/acme/app/installation"));
   assert.ok(!calls.some((call) => call.includes("/repos/") && !call.includes("/repos/acme/app/")));
   // Write tools get write permissions, for that repository alone.
   assert.isNotEmpty(tokenRequests);
 
   for (const request of tokenRequests) {
     assert.deepEqual(request, {
-      repositories: ["app"],
+      repository_ids: [123],
       permissions: {
         metadata: "read",
         contents: "write",

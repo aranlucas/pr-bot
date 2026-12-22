@@ -16,7 +16,8 @@ export default defineTool({
     }
 
     try {
-      // SDK 1.18 exposes neither auto-merge mutation; use its public client.
+      // SDK 1.25's disablePullRequestAutoMerge sends the mutation even when
+      // nothing is queued and reports success without GitHub's confirmation.
       ctx.abortSignal.throwIfAborted();
 
       const octokit = createOctokit(await sessionToken(ctx, "write"));

@@ -31,7 +31,6 @@ export default defineTool({
     const decision = await approveReview({
       ...ctx,
       toolInput: input,
-      approvedTools: new Set<string>(),
     });
 
     if (decision.type === "denied") {
@@ -39,7 +38,7 @@ export default defineTool({
     }
 
     try {
-      // SDK 1.18's review tool omits commit_id. Use its Octokit client to
+      // SDK 1.25's review tool omits commit_id. Use its Octokit client to
       // bind this write to the checked head even if a push wins the race.
       const { owner, repo, pullNumber, event, body, comments } = input;
 

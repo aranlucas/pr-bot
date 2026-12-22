@@ -1,16 +1,22 @@
 import { assert, afterEach, test, vi } from "vitest";
-import type { JsonValue, ProviderContext } from "eve/instrumentation";
+import type {
+  InstrumentationContext,
+  InstrumentationEvent,
+  InstrumentationScope,
+} from "eve/instrumentation";
 import instrumentation from "../agent/instrumentation/runtime.js";
 
-const scope = {
+const scope: InstrumentationScope = {
   sessionId: "review-session",
+  rootSessionId: "review-session",
   turnId: "turn-1",
-  stepIndex: 3,
-  attemptIndex: 0,
-  attemptId: "attempt-3",
+  runId: "run-3",
+  attempt: 0,
 };
 
-function context(initial?: JsonValue): ProviderContext {
+type State = ReturnType<InstrumentationContext["state"]["get"]>;
+
+function context(initial?: State): InstrumentationContext {
   let value = initial;
 
   return {
@@ -47,9 +53,10 @@ test("model calls report latency and usage without logging prompt or response co
 
   vi.setSystemTime(76_000);
 
-  await instrumentation.events?.["model.call.completed"]?.(
+  await instrumentation.events?.["model.call.settled"]?.(
     {
-      type: "model.call.completed",
+      type: "model.call.settled",
+      outcome: "completed",
       idempotencyKey: "model-3",
       scope,
       finishReason: "tool-calls",
@@ -79,9 +86,10 @@ test("a completed stream with an error finish reason is logged as a failure", as
   const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 
-  await instrumentation.events?.["model.call.completed"]?.(
+  await instrumentation.events?.["model.call.settled"]?.(
     {
-      type: "model.call.completed",
+      type: "model.call.settled",
+      outcome: "completed",
       idempotencyKey: "failed-stream",
       scope,
       finishReason: "error",
@@ -118,9 +126,11 @@ test("failed model attempts retain model identity after worker replacement witho
   );
 
   vi.setSystemTime(91_000);
-  await instrumentation.events?.["model.call.failed"]?.(
+  await instrumentation.events?.["model.call.settled"]?.(
     {
-      type: "model.call.failed",
+      type: "model.call.settled",
+      outcome: "failed",
+      errorType: "model_stream_stalled",
       idempotencyKey: "failed-model",
       scope,
       error: new Error("secret upstream headers"),
@@ -134,10 +144,14 @@ test("failed model attempts retain model identity after worker replacement witho
   assert.include(line, '"durationMs":90000');
   assert.include(line, '"level":"warning"');
   assert.include(line, '"failureKind":"attempt_failure"');
+  assert.include(line, '"errorCode":"model_stream_stalled"');
   assert.notInclude(line, "secret");
 });
 
-test("tool identity survives worker replacement and errors produce metadata-only error logs", async () => {
+// One GitHub tool call, settled on a different worker from the one that started it.
+async function settleTool(
+  settled: Pick<InstrumentationEvent<"call.settled">, "outcome" | "errorCode" | "output" | "error">,
+) {
   const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const ctx = context();
@@ -145,13 +159,15 @@ test("tool identity survives worker replacement and errors produce metadata-only
   vi.useFakeTimers();
   vi.setSystemTime(1_000);
 
-  await instrumentation.events?.["tool.call.started"]?.(
+  await instrumentation.events?.["call.requested"]?.(
     {
-      type: "tool.call.started",
+      type: "call.requested",
       idempotencyKey: "tool-4",
       callId: "call-4",
       scope,
-      toolName: "github__createPullRequestReview",
+      capability: { kind: "tool", name: "github__addPullRequestComment" },
+      frameworkTool: false,
+      toolName: "github__addPullRequestComment",
       input: { body: "secret review", token: "secret token" },
     },
     ctx,
@@ -159,80 +175,94 @@ test("tool identity survives worker replacement and errors produce metadata-only
 
   vi.setSystemTime(4_000);
 
-  await instrumentation.events?.["tool.call.failed"]?.(
-    {
-      type: "tool.call.failed",
-      idempotencyKey: "tool-4",
-      scope,
-      outcome: "failed",
-      errorCode: "permission_denied",
-      error: new Error("secret token from upstream"),
-    },
+  await instrumentation.events?.["call.settled"]?.(
+    { type: "call.settled", idempotencyKey: "tool-4", scope, ...settled },
     context(ctx.state.get()),
   );
 
-  assert.strictEqual(errors.mock.calls.length, 1);
-  const line = String(errors.mock.calls[0][0]);
+  return { output: output.mock.calls.join(""), errors: errors.mock.calls.join("") };
+}
 
-  assert.include(line, '"tool":"github__createPullRequestReview"');
-  assert.include(line, '"durationMs":3000');
-  assert.include(line, '"errorCode":"permission_denied"');
-  assert.notInclude(line + String(output.mock.calls[0][0]), "secret");
+test("a failed GitHub call reports its tool, code and latency without upstream content", async () => {
+  const { output, errors } = await settleTool({
+    outcome: "failed",
+    errorCode: "github_tools.FORBIDDEN",
+    error: new Error("secret token from upstream"),
+  });
+
+  assert.include(errors, '"tool":"github__addPullRequestComment"');
+  assert.include(errors, '"durationMs":3000');
+  assert.include(errors, '"errorCode":"github_tools.FORBIDDEN"');
+  assert.include(errors, '"level":"warning"');
+  assert.notInclude(output + errors, "secret");
 });
 
-test("returned tool errors are visible even when Eve completes the call", async () => {
+test("an error code that is really upstream text is withheld", async () => {
+  const { output, errors } = await settleTool({
+    outcome: "failed",
+    errorCode: "secret text a tool threw",
+  });
+
+  assert.include(errors, '"errorCode":"UNKNOWN"');
+  assert.notInclude(output + errors, "secret");
+});
+
+test("a policy denial and a successful call are not failures", async () => {
+  const denied = await settleTool({
+    outcome: "rejected",
+    errorCode: "TOOL_EXECUTION_DENIED",
+    error: "secret denial reason",
+  });
+
+  const completed = await settleTool({ outcome: "completed", output: { body: "secret output" } });
+
+  assert.strictEqual(denied.errors + completed.errors, "");
+  assert.include(denied.output, '"errorCode":"TOOL_EXECUTION_DENIED"');
+  assert.include(completed.output, '"outcome":"completed"');
+  assert.notInclude(denied.output + completed.output, "secret");
+});
+
+test("a failed turn is an error that keeps its code but not its message", async () => {
   const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 
-  await instrumentation.events?.["tool.call.completed"]?.(
+  await instrumentation.events?.["turn.settled"]?.(
     {
-      type: "tool.call.completed",
-      idempotencyKey: "tool-5",
-      scope,
-      durationMs: 500,
-      output: { type: "error", error: "secret upstream response" },
+      type: "turn.settled",
+      idempotencyKey: "turn-1",
+      sessionId: scope.sessionId,
+      turnId: "turn-1",
+      outcome: "failed",
+      errorCode: "MODEL_CALL_FAILED",
+      error: new Error("secret error text"),
     },
     context(),
   );
 
-  assert.strictEqual(errors.mock.calls.length, 1);
   const line = String(errors.mock.calls[0][0]);
-
-  assert.include(line, '"resultType":"error"');
-  assert.include(line, '"durationMs":500');
+  assert.include(line, '"errorCode":"MODEL_CALL_FAILED"');
+  assert.include(line, '"level":"error"');
+  assert.include(line, '"turnId":"turn-1"');
   assert.notInclude(line, "secret");
 });
 
-test("waiting and session limits are distinguishable without exposing questions", async () => {
+test("a spent budget is visible without exposing the question", async () => {
   const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 
-  await instrumentation.events?.["input.requested"]?.(
+  await instrumentation.events?.["interaction.opened"]?.(
     {
-      type: "input.requested",
+      type: "interaction.opened",
       idempotencyKey: "input-1",
       scope,
-      kind: "session-limit",
-      action: { callId: "call-6", name: "continue" },
-      requestId: "request-1",
+      kind: "budget",
+      interactionId: "request-1",
       request: { prompt: "secret question" },
     },
     context(),
   );
 
-  await instrumentation.events?.["session.waiting"]?.(
-    {
-      type: "session.waiting",
-      idempotencyKey: "session-1",
-      sessionId: scope.sessionId,
-    },
-    context(),
-  );
-
-  assert.strictEqual(output.mock.calls.length, 2);
-  const lines = output.mock.calls.map(([line]) => String(line)).join("");
-
-  assert.include(lines, '"inputKind":"session-limit"');
-  assert.include(lines, '"event":"session.waiting"');
-  assert.notInclude(lines, "secret");
+  const line = String(output.mock.calls[0][0]);
+  assert.include(line, '"inputKind":"budget"');
+  assert.notInclude(line, "secret");
 });
 
 test("runtime log policy excludes content for every audience", () => {

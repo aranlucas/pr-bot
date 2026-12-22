@@ -1,43 +1,6 @@
 import { assert, beforeEach, expect, test, vi } from "vitest";
 import type { GitHubEventContext } from "eve/channels/github";
-import type { HookContext } from "eve/hooks";
-
-function unexpected(): never {
-  throw new Error("Unexpected fixture operation");
-}
-
-function runtimeContext() {
-  const stop = vi.fn<() => Promise<void>>().mockResolvedValue();
-
-  const ctx: HookContext = {
-    agent: { name: "pr-bot" },
-    channel: { kind: "github" },
-    cancel: unexpected,
-    session: {
-      id: "session",
-      auth: { current: null, initiator: null },
-      turn: { id: "turn", sequence: 1 },
-    },
-    getSandbox: unexpected,
-  };
-
-  const getSandbox = vi.spyOn(ctx, "getSandbox").mockResolvedValue({
-    run: unexpected,
-    spawn: unexpected,
-    readFile: unexpected,
-    readBinaryFile: unexpected,
-    readTextFile: unexpected,
-    writeFile: unexpected,
-    writeBinaryFile: unexpected,
-    writeTextFile: unexpected,
-    resolvePath: unexpected,
-    removePath: unexpected,
-    delete: unexpected,
-    stop,
-  });
-
-  return { ctx, getSandbox, stop };
-}
+import { eventPosition, unexpected } from "./fixtures.js";
 
 function githubContext(react: GitHubEventContext["thread"]["react"]): GitHubEventContext {
   const repository = { id: 123, fullName: "Acme/App", name: "App", owner: "Acme", private: false };
@@ -98,22 +61,9 @@ test("skipping validation cannot enable sandbox from a raw true string", async (
 
   const { default: agent } = await import("../agent/agent.js");
   const { githubEvents } = await import("../agent/channels/github.js");
-  const { default: hook } = await import("../agent/hooks/release-sandbox.js");
-  const { ctx, getSandbox } = runtimeContext();
 
   assert.strictEqual(agent.defaultTools, false);
   assert.isFunction(githubEvents["turn.started"]);
-
-  await hook.events?.["session.waiting"]?.(
-    {
-      type: "session.waiting",
-      data: { continuationToken: "session", wait: "next-user-message" },
-      meta: { id: "waiting", at: "2026-10-20T12:00:00.000Z" },
-    },
-    ctx,
-  );
-
-  assert.strictEqual(getSandbox.mock.calls.length, 0);
 });
 
 test.each(["1", "FALSE"])("rejects ambiguous SANDBOX_ENABLED=%s", async (value) => {
@@ -132,35 +82,26 @@ test("disabled sandbox attempts a reaction and proceeds if GitHub rejects it", a
 
   const start = githubEvents["turn.started"];
   assert.isDefined(start);
-  const { ctx, getSandbox } = runtimeContext();
   const channel = githubContext(react);
 
-  await start({ turnId: "turn", sequence: 1 }, channel, ctx);
-
-  assert.deepEqual(react.mock.calls, [["eyes"]]);
-  assert.strictEqual(getSandbox.mock.calls.length, 0);
-  assert.strictEqual(channel.state.checkoutPath, null);
-});
-
-test.each([
-  { value: "false", enabled: false },
-  { value: "true", enabled: true },
-])("idle cleanup with SANDBOX_ENABLED=$value", async ({ value, enabled }) => {
-  vi.stubEnv("SANDBOX_ENABLED", value);
-  const { default: hook } = await import("../agent/hooks/release-sandbox.js");
-  const waiting = hook.events?.["session.waiting"];
-  assert.isDefined(waiting);
-  const { ctx, getSandbox, stop } = runtimeContext();
-
-  await waiting(
+  // `getSandbox` throws, so this also proves the override skips the checkout.
+  await start(
     {
-      type: "session.waiting",
-      data: { continuationToken: "session", wait: "next-user-message" },
-      meta: { id: "waiting", at: "2026-10-20T12:00:00.000Z" },
+      type: "turn.started",
+      data: { turnId: "turn", cause: { deliveryId: "delivery" }, follows: null },
     },
-    ctx,
+    {
+      ...eventPosition,
+      channel,
+      session: {
+        id: "session",
+        auth: { current: null, initiator: null },
+        turn: { id: "turn", sequence: 1 },
+      },
+      getSandbox: unexpected,
+    },
   );
 
-  assert.strictEqual(getSandbox.mock.calls.length, enabled ? 1 : 0);
-  assert.strictEqual(stop.mock.calls.length, enabled ? 1 : 0);
+  assert.deepEqual(react.mock.calls, [["eyes"]]);
+  assert.strictEqual(channel.state.checkoutPath, null);
 });

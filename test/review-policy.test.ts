@@ -4,6 +4,7 @@ import { approveReview } from "../agent/lib/review-policy.js";
 import { mergeAssessment, mergePolicyVersion } from "../agent/lib/merge-assessment.js";
 import publishReview from "../agent/tools/publish-pull-request-review.js";
 import { z } from "zod";
+import { unusedToolContext } from "./fixtures.js";
 
 const target = { owner: "review-policy", repo: "app", pullNumber: 42 };
 
@@ -29,7 +30,6 @@ const ctx: ApprovalContext = {
   },
   abortSignal: new AbortController().signal,
   toolInput: { ...target, event: "COMMENT", body: "review" },
-  approvedTools: new Set(),
   toolName: "publish-pull-request-review",
   callId: "call",
   getSandbox() {
@@ -194,14 +194,8 @@ function publish() {
   return publishReview.execute(
     { ...target, event: "COMMENT", body: "One concrete defect.", comments: [finding] },
     {
+      ...unusedToolContext,
       ...ctx,
-      messages: [],
-      getToken() {
-        throw new Error("Unexpected token access");
-      },
-      requireAuth() {
-        throw new Error("Unexpected auth access");
-      },
     },
   );
 }

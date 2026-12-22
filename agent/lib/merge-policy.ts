@@ -208,7 +208,7 @@ export async function approveMerge(
 
     ctx.abortSignal.throwIfAborted();
 
-    // SDK 1.18's getPullRequest omits the head repository; its public Octokit
+    // SDK 1.25's getPullRequest omits the head repository; its public Octokit
     // client returns it, so this freshness read also tells fork heads apart.
     const { data } = await createOctokit(await sessionToken(ctx, "read")).rest.pulls.get({
       owner: target.owner,

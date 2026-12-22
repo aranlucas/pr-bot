@@ -1,7 +1,8 @@
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { test, expect } from "e2e";
-import type { ChannelSendOptions, RouteHandlerArgs, Session } from "eve/channels";
+import type { ChannelSendOptions, RouteHandlerArgs } from "eve/channels";
 import type { GitHubChannelState } from "eve/channels/github";
+import { receipt, unexpected } from "../test/fixtures.js";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
@@ -21,10 +22,6 @@ interface Delivery {
 }
 
 const channel = (await import("../agent/channels/github.js")).default;
-
-function unexpected(): never {
-  throw new Error("Unexpected fixture operation");
-}
 
 test("signed PR webhook requires a trusted author and suppresses replays", async () => {
   const deliveries: Delivery[] = [];
@@ -101,25 +98,14 @@ test("signed PR webhook requires a trusted author and suppresses replays", async
       send: (_message, options) => {
         deliveries.push({ address, options });
 
-        const session: Session = {
-          id: "fixture-session",
-          send: unexpected,
-          respond: unexpected,
-          cancel: unexpected,
-          compact: unexpected,
-          clear: unexpected,
-          reset: unexpected,
-          getEventStream: unexpected,
-          getStreamTailIndex: unexpected,
-        };
-
-        return Promise.resolve(session);
+        return Promise.resolve(receipt);
       },
       respond: unexpected,
       cancel: unexpected,
       compact: unexpected,
       clear: unexpected,
       reset: unexpected,
+      end: unexpected,
     }),
     resolveSession: unexpected,
     attachSession: unexpected,
@@ -133,6 +119,7 @@ test("signed PR webhook requires a trusted author and suppresses replays", async
     listSkillFiles: unexpected,
     readSkill: unexpected,
     invokeTool: unexpected,
+    experimental: { subscriptions: { emit: unexpected } },
   };
 
   const route =

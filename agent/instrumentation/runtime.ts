@@ -1,10 +1,28 @@
 import {
   defineInstrumentation,
+  type InstrumentationContext,
   type InstrumentationEvent,
-  type ProviderContext,
 } from "eve/instrumentation";
 import { z } from "zod";
 import { closeSentry, flushSentry, reportRuntimeFailure, setupSentry } from "@/sentry";
+
+type RuntimeEvent = InstrumentationEvent<
+  | "session.started"
+  | "session.ended"
+  | "turn.started"
+  | "turn.settled"
+  | "delivery.consumed"
+  | "delivery.settled"
+  | "model.started"
+  | "model.retried"
+  | "model.settled"
+  | "model.call.started"
+  | "model.call.settled"
+  | "call.requested"
+  | "call.settled"
+  | "interaction.opened"
+  | "interaction.settled"
+>;
 
 const operationState = z.discriminatedUnion("kind", [
   z.object({
@@ -16,23 +34,23 @@ const operationState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("tool"), startedAtMs: z.number(), tool: z.string() }),
 ]);
 
-function eventDetails(event: InstrumentationEvent, ctx: ProviderContext) {
+// Pick named fields only. Events can also carry prompts, tool inputs, outputs,
+// and error messages, none of which may reach a log line or Sentry.
+function eventDetails(event: RuntimeEvent, ctx: InstrumentationContext) {
   const started = operationState.safeParse(ctx.state.get()).data;
   const durationMs = started ? Date.now() - started.startedAtMs : undefined;
 
   switch (event.type) {
     case "session.started":
       return { channel: event.channelKind, traceId: event.traceSeed?.traceId };
-    case "channel.delivery.started":
-    case "channel.delivery.completed":
-    case "channel.delivery.cancelled":
-    case "channel.delivery.failed":
+    case "delivery.consumed":
       return {
-        channel: event.delivery.channelKind,
-        deliveryId: event.delivery.deliveryId,
-        requestId: event.delivery.requestId,
-        ...("outcome" in event && { outcome: event.outcome, errorCode: event.errorCode }),
+        channel: event.delivery?.channelKind,
+        deliveryId: event.deliveryId,
+        requestId: event.delivery?.requestId,
       };
+    case "delivery.settled":
+      return { deliveryId: event.deliveryId, outcome: event.outcome };
     case "model.call.started":
       ctx.state.set({
         kind: "model",
@@ -42,74 +60,58 @@ function eventDetails(event: InstrumentationEvent, ctx: ProviderContext) {
       });
 
       return { model: event.model.modelId, provider: event.model.provider };
-    case "model.call.completed":
+    case "model.call.settled":
       return {
         durationMs,
+        outcome: event.outcome,
         ...(started?.kind === "model" && { model: started.model, provider: started.provider }),
-        finishReason: event.finishReason,
-        responseModelId: event.responseModelId,
-        responseId: event.responseId,
-        usage: {
-          inputTokens: event.usage.inputTokens,
-          outputTokens: event.usage.outputTokens,
-          cacheReadTokens: event.usage.inputTokenDetails?.cacheReadTokens,
-          cacheWriteTokens: event.usage.inputTokenDetails?.cacheWriteTokens,
-          costUsd: event.usage.costUsd,
-        },
+        ...(event.outcome === "failed" && { errorCode: event.errorType }),
+        ...(event.outcome === "completed" && {
+          finishReason: event.finishReason,
+          responseModelId: event.responseModelId,
+          responseId: event.responseId,
+          usage: {
+            inputTokens: event.usage.inputTokens,
+            outputTokens: event.usage.outputTokens,
+            cacheReadTokens: event.usage.inputTokenDetails?.cacheReadTokens,
+            cacheWriteTokens: event.usage.inputTokenDetails?.cacheWriteTokens,
+            costUsd: event.usage.costUsd,
+          },
+        }),
       };
-    case "tool.call.started":
+    case "call.requested":
       ctx.state.set({
         kind: "tool",
         startedAtMs: event.startedAtMs ?? Date.now(),
         tool: event.toolName,
       });
 
-      return { tool: event.toolName, callId: event.callId, kind: event.kind };
-    case "tool.call.completed":
+      return { tool: event.toolName, callId: event.callId, kind: event.capability.kind };
+    case "call.settled":
       return {
         tool: started?.kind === "tool" ? started.tool : undefined,
         durationMs: event.durationMs ?? durationMs,
         outcome: event.outcome,
-        resultType: event.output.type,
-      };
-    case "tool.call.failed":
-      return {
-        tool: started?.kind === "tool" ? started.tool : undefined,
-        durationMs,
-        outcome: event.outcome,
+        // Eve reads GitHub Tools' own code, such as `github_tools.FORBIDDEN`.
         errorCode: event.errorCode,
       };
-    case "model.call.failed":
-      return {
-        durationMs,
-        ...(started?.kind === "model" && { model: started.model, provider: started.provider }),
-      };
-    case "input.requested":
-    case "input.resolved":
-      return {
-        inputKind: event.kind,
-        requestId: event.requestId,
-        ...("outcome" in event && { outcome: event.outcome }),
-      };
-    case "session.waiting":
-    case "session.completed":
-    case "session.failed":
+    case "interaction.opened":
+      return { inputKind: event.kind, requestId: event.interactionId };
+    case "interaction.settled":
+      return { inputKind: event.kind, requestId: event.interactionId, outcome: event.outcome };
+    case "model.retried":
+      return { outcome: "failed", errorCode: event.errorCode };
+    case "session.ended":
+    case "turn.settled":
+    case "model.settled":
+      return { outcome: event.outcome, errorCode: event.errorCode };
     case "turn.started":
-    case "turn.completed":
-    case "turn.cancelled":
-    case "turn.failed":
-    case "step.attempt.started":
-    case "step.attempt.completed":
-    case "step.attempt.failed":
-    case "step.attempt.metadata":
-    case "memory.operation.started":
-    case "memory.operation.completed":
-    case "memory.operation.failed":
+    case "model.started":
       return {};
   }
 }
 
-function logEvent(event: InstrumentationEvent, ctx: ProviderContext): void {
+function logEvent(event: RuntimeEvent, ctx: InstrumentationContext): void {
   const record = {
     source: "pr-bot.runtime",
     event: event.type,
@@ -118,8 +120,8 @@ function logEvent(event: InstrumentationEvent, ctx: ProviderContext): void {
       ? {
           sessionId: event.scope.sessionId,
           turnId: event.scope.turnId,
-          stepIndex: event.scope.stepIndex,
-          attemptIndex: event.scope.attemptIndex,
+          runId: event.scope.runId,
+          attempt: event.scope.attempt,
         }
       : { sessionId: event.sessionId, ...("turnId" in event && { turnId: event.turnId }) }),
   };
@@ -128,9 +130,8 @@ function logEvent(event: InstrumentationEvent, ctx: ProviderContext): void {
   const metadata = { ...record, ...details };
 
   if (
-    event.type.endsWith(".failed") ||
-    (event.type === "model.call.completed" && event.finishReason === "error") ||
-    (event.type === "tool.call.completed" && event.output.type === "error")
+    ("outcome" in details && details.outcome === "failed") ||
+    ("finishReason" in details && details.finishReason === "error")
   ) {
     reportRuntimeFailure(metadata);
   } else {
@@ -145,26 +146,19 @@ export default defineInstrumentation({
   tracePolicy: () => ({ emit: true, recordInputs: false, recordOutputs: false }),
   events: {
     "session.started": logEvent,
-    "session.waiting": logEvent,
-    "session.completed": logEvent,
-    "session.failed": logEvent,
+    "session.ended": logEvent,
     "turn.started": logEvent,
-    "turn.completed": logEvent,
-    "turn.cancelled": logEvent,
-    "channel.delivery.started": logEvent,
-    "channel.delivery.completed": logEvent,
-    "channel.delivery.cancelled": logEvent,
-    "channel.delivery.failed": logEvent,
-    "step.attempt.started": logEvent,
-    "step.attempt.completed": logEvent,
-    "step.attempt.failed": logEvent,
+    "turn.settled": logEvent,
+    "delivery.consumed": logEvent,
+    "delivery.settled": logEvent,
+    "model.started": logEvent,
+    "model.retried": logEvent,
+    "model.settled": logEvent,
     "model.call.started": logEvent,
-    "model.call.completed": logEvent,
-    "model.call.failed": logEvent,
-    "tool.call.started": logEvent,
-    "tool.call.completed": logEvent,
-    "tool.call.failed": logEvent,
-    "input.requested": logEvent,
-    "input.resolved": logEvent,
+    "model.call.settled": logEvent,
+    "call.requested": logEvent,
+    "call.settled": logEvent,
+    "interaction.opened": logEvent,
+    "interaction.settled": logEvent,
   },
 });

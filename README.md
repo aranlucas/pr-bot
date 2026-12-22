@@ -110,8 +110,8 @@ Questions and verification requests do not authorize fixes or merges. Manual
 reviews while paused are review-only. Applying the pause label directly blocks
 new bot merge attempts but **does not cancel an existing GitHub auto-merge
 request**; disable that on GitHub as well. Authors resolve review conversations:
-the installed thread-resolution tool lacks the repository context needed by
-this App's installation-token provider.
+the thread-resolution tool takes only a thread ID, which cannot be checked against
+the signed PR.
 
 The bot is instructed to maintain one timeline summary and reconcile prior
 findings. Summary deduplication and freshness before comments, replies, and fixes
@@ -173,26 +173,25 @@ low reasoning, but the router and provider must forward and honor it. The
 [reliability notes](docs/reliability-research.md#model-routing-and-invocation-budget)
 record an observed forwarding gap and the validation needed before tuning.
 
-Every installation token the bot mints covers one repository. Its own checks and
-writes use the installation and repository IDs from the signed webhook, so they
-need no lookup and cannot reach another repository; extension calls look up the
-installation of the repository they name. Reads get read-only permissions. Only
-the extension's write tools and the bot's merge, review, and auto-merge tools,
+Every installation token the bot mints covers one repository: the one in the
+signed webhook, by installation and repository ID. That holds for its own checks,
+its writes, and every GitHub Tools call, so a tool call that names another private
+repository gets GitHub's 404. Reads get read-only permissions. Only the
+extension's write tools and the bot's merge, review, and auto-merge tools,
 including the GraphQL state they read first, get write permissions, within the
 App's grant. Eve's GitHub channel mints its own token for reactions, issue
 replies, PR context, and the first freshness read; that one covers the whole
-installation. Extension reads can still name another repository the App is
-installed on: extension 0.9 applies approval overrides only to write tools, and
-its token callback receives no session to check against. Unscoped GitHub calls
-without `owner` and `repo` fail. Account checks use authenticated `GET /app`, not
-the mention alias. Only successful App identity reads are cached; restart the
+installation, and no tool can use it. Account checks use authenticated `GET /app`,
+not the mention alias. Only successful App identity reads are cached; restart the
 process after changing the App slug.
 
-Keep extension `preset` and `requireApproval` explicit. Their `'auto'` modes
-invoke an AI Gateway evaluator unavailable to free-tier Vercel teams; failure
-falls back to the read-only preset. Webhook turns have no person present to
-answer an approval prompt. See [capability rationale](docs/review-design.md#capability-boundaries)
-before changing these settings.
+The extension lists its tools in `include` instead of naming a `preset`: presets
+gain tools in minor releases, and their prompts describe tools this bot withholds.
+Keep `requireApproval` explicit. Its `'auto'` mode invokes an AI Gateway evaluator
+unavailable to free-tier Vercel teams, and webhook turns have no person present
+to answer an approval prompt. See
+[capability rationale](docs/review-design.md#capability-boundaries) before
+changing these settings.
 
 Model requests carry the app's GitHub URL and `PR Bot` attribution headers.
 The SDK may replace `User-Agent`; a proxy must forward the attribution headers
@@ -205,8 +204,8 @@ This app cannot correct a proxy that substitutes its own identity.
 or Eve's optional shell/file, `agent`, and `web_fetch` tools. Skills and MCP
 connections remain available. Setting it to `true` enables checkout at
 `/workspace` in a [Vercel Sandbox](https://eve.dev/docs/sandbox/vercel).
-Install dependencies there before running repository checks. The idle hook stops
-compute while preserving the filesystem for a later turn.
+Install dependencies there before running repository checks. Compute stops when a
+session goes idle (`idleTimeoutMs: 0`), and the filesystem stays for a later turn.
 
 The flag controls runtime use, not build snapshot preparation or billing. Use
 the same value at build and runtime and redeploy after changing it. It does not
@@ -219,7 +218,7 @@ a network policy, and the Vercel function filesystem cannot host its template.
 For `429 Concurrency limit exceeded` during snapshot preparation, inspect running
 sandboxes and their `sessionId` tags, match them to Agent Runs, and stop compute
 only for sessions confirmed idle before retrying the build. Active reviews and
-concurrent builds also need slots; older deployments may lack the current idle hook.
+concurrent builds also need slots; older deployments may stop idle compute later.
 
 ## Set up the GitHub App
 
@@ -269,13 +268,13 @@ vercel logs --project pr-bot --scope aranlucas-projects --since 30m --query 'pr-
 vercel logs --project pr-bot --scope aranlucas-projects --since 30m --query '<session-id>' --json
 ```
 
-`pr-bot.runtime` records operation IDs, session/turn/step/attempt coordinates,
+`pr-bot.runtime` records operation IDs, session/turn/run/attempt coordinates,
 model identity, timings, usage, tool names, and safe failure codes. Search JSON
 content: Vercel can index stderr JSON as `info` independently of embedded
 `level`. `policy_denial` is informational; recovered attempt failures differ
-from failed turns. A GitHub SDK `{ error: ... }` result emits `tool.result.failed`
-even when the executor completed. Confirm publication on GitHub rather than
-inferring it from a completed tool trace.
+from failed turns. A failed GitHub call is a `call.settled` record with a
+`github_tools.*` code. Confirm publication on GitHub rather than inferring it
+from a completed tool trace.
 
 `pr-bot.model-stream` records parsed-stream timing and character counts without
 content. Its fresh `callId` identifies a physical provider invocation, not a
@@ -284,8 +283,9 @@ lifecycle logs. A missing settled record may mean a host kill; `completed` means
 the SDK finished the stream, not that a review was delivered. Waiting sessions
 can contain completed turns, and durable replay can repeat log lines.
 
-Runtime logs and Sentry exclude prompts, review text, tool arguments/results,
-raw errors, and credentials. Sentry deduplicates by operation/event identity and
+These records and Sentry exclude prompts, review text, tool arguments/results,
+raw errors, and credentials. Eve separately logs each failed tool call, including
+GitHub's error message, to the server log. Sentry deduplicates by operation/event identity and
 excludes cancellation and policy denials. This privacy contract does not change
 Eve's separate OpenTelemetry capture or Workflow retention. Agent Runs trace
 visibility additionally needs Vercel's tracing sampling configuration; lifecycle
@@ -296,16 +296,17 @@ For deadline failures, missing deployments, or replay recovery, follow the
 active work stays on its deployment; a later delivery can hand an idle session
 to a new one.
 
-The CI `protocol` job uses `e2e@0.23.0`'s supported engine-less runner for
-signed-webhook routing and completed-review suppression with fixture HTTP
-responses. It needs no browser, model key or production credentials. Run it
-with `pnpm test:e2e` when local validation is permitted. The CI `build` job
+The CI `protocol` job uses `e2e`'s supported engine-less runner with fixture HTTP
+responses. One test covers signed-webhook routing and completed-review
+suppression. The other builds and starts the compiled agent, runs two
+repositories' turns at once, and checks which token each GitHub call used. It
+needs no browser, model key or production credentials. Run it with
+`pnpm test:e2e`. The CI `build` job
 compiles with disposable credentials and skips sandbox prewarming; it does not
 validate deployment or production sandbox provisioning. Extension writes are
-restricted to the signed webhook's repository; cross-repository reads remain
-available. Label, PR, summary, reply, and reviewer writes must also name the
+restricted to the signed webhook's repository. Label, PR, summary, reply, and reviewer writes must also name the
 signed PR. Comment edits and deletions may only touch the bot's own comments on
 that PR, read fresh from GitHub. File fixes may only commit to its head branch
 when that branch is in the same repository, never to the default branch or a
-fork. Installation discovery for extension calls is never cached; Octokit caches
-the installation tokens themselves.
+fork. Octokit caches installation tokens by installation, repository, and
+permissions.

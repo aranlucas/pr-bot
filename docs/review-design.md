@@ -28,20 +28,24 @@ GitHub policy, with the App excluded from bypass lists.
 ## Capability boundaries
 
 Prefer the GitHub Tools extension. Local operations fill specific gaps in the
-installed SDK 1.18 / extension 0.9 surface:
+installed SDK 1.25 / extension 0.16 surface:
 
-| Operation                 | Missing native capability                                                                                      |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Record merge assessment   | Structured local review judgment bound to policy version, turn, and signed webhook target.                     |
-| Direct squash merge       | The extension merge tool omits GitHub's `sha` precondition; its overrides cannot replace schemas or execution. |
-| Enable/disable auto-merge | The extension has no tools for these GraphQL mutations.                                                        |
-| Resolve App identity      | No authenticated-App metadata tool; the public Octokit client exposes `GET /app`.                              |
+| Operation               | Missing native capability                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Record merge assessment | Structured local review judgment bound to policy version, turn, and signed webhook target.                     |
+| Direct squash merge     | The extension merge tool omits GitHub's `sha` precondition; its overrides cannot replace schemas or execution. |
+| Enable auto-merge       | The extension tool omits `expectedHeadOid`, so a push could redirect the queue to unreviewed code.             |
+| Disable auto-merge      | The extension tool reports success without confirming that the queue entry is gone.                            |
+| Resolve App identity    | The extension resolves identity only from a user token; the public Octokit client exposes `GET /app`.          |
 
-GitHub operations reuse the SDK's public client and existing App token provider.
+GitHub operations reuse the SDK's public client. Extension calls take their token
+from eve's `getCurrentAuth`, so it covers the signed repository whatever the model
+names; `e2e/compiled-turn.e2e.ts` checks that in the compiled agent, where
+concurrent sessions share a process.
 Review publication is local too, because the extension's review tool omits
 `commit_id`. Revisit these exceptions when upstream supplies the missing
-capabilities. Automatic thread resolution is excluded because its thread-only
-input cannot select this App's repository installation.
+capabilities. Thread resolution stays excluded: its input is only a thread ID, so
+no gate can tie it to the signed PR, and authors resolve their own conversations.
 
 The bot once opened and merged its own PR #23 despite instructions forbidding
 self-merges. Branch and PR creation are now excluded, and the merge gate checks
@@ -79,7 +83,7 @@ instruction-level race mitigation. Bot-authored commits always need human review
 
 A final assistant reply appeared on
 [Shipshape PR #111 after it merged](https://github.com/aranlucas/shipshape-mcp/pull/111#issuecomment-6236400129).
-Eve's default `message.completed` delivery caused it. The channel suppresses
+Eve's default reply delivery caused it. The channel suppresses
 that automatic delivery for PR conversations while retaining issue replies;
 explicit tool writes still need their own freshness controls.
 

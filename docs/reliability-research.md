@@ -5,6 +5,8 @@ GitHub Tools SDK 1.18.0 / extension 0.9.0, AI SDK 7.0.148, and the
 OpenAI-compatible provider 3.0.75. Historical observations explain the priorities;
 they do not establish current production settings or improvement rates. Recheck
 framework claims against the resolved package's bundled docs/source on upgrade.
+The app now runs Eve 1.24, SDK 1.25, and extension 0.16; statements below that name
+Eve 0.82 have not been re-measured there.
 
 ## Model routing and invocation budget
 

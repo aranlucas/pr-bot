@@ -6,7 +6,7 @@ import {
   makeNodeTransport,
   type ErrorEvent,
 } from "@sentry/node";
-import type { ProviderSetupContext } from "eve/instrumentation";
+import type { InstrumentationSetupContext } from "eve/instrumentation";
 import { z } from "zod";
 import { env } from "@/env";
 
@@ -16,9 +16,8 @@ const failure = z.object({
   operationId: z.string().min(1),
   sessionId: z.string().min(1),
   turnId: z.string().optional(),
-  terminal: z.boolean().optional(),
-  stepIndex: z.number().optional(),
-  attemptIndex: z.number().optional(),
+  runId: z.string().optional(),
+  attempt: z.number().optional(),
   durationMs: z.number().optional(),
   tool: z.string().optional(),
   callId: z.string().optional(),
@@ -27,10 +26,14 @@ const failure = z.object({
   channel: z.string().optional(),
   deliveryId: z.string().optional(),
   requestId: z.string().optional(),
-  errorCode: z.string().optional(),
+  // Eve can lift this from a tool's error text, so accept only code-shaped values.
+  errorCode: z
+    .string()
+    .regex(/^[\w.:-]{1,80}$/u)
+    .optional()
+    .catch("UNKNOWN"),
   outcome: z.string().optional(),
   finishReason: z.string().optional(),
-  resultType: z.string().optional(),
   responseModelId: z.string().optional(),
   responseId: z.string().optional(),
 });
@@ -39,7 +42,7 @@ type Failure = z.infer<typeof failure>;
 
 export type FailureMetadata = Omit<z.input<typeof failure>, "source"> & { source: string };
 
-const errorEvents = new Set(["session.failed", "turn.failed"]);
+const errorEvents = new Set(["session.ended", "turn.settled"]);
 
 let client: NodeClient | undefined;
 
@@ -52,7 +55,7 @@ function ignored(record: Failure): boolean {
 }
 
 function failureKind(record: Failure) {
-  if (record.event === "tool.call.failed" && record.errorCode === "TOOL_EXECUTION_DENIED") {
+  if (record.event === "call.settled" && record.errorCode === "TOOL_EXECUTION_DENIED") {
     return "policy_denial";
   }
 
@@ -60,7 +63,7 @@ function failureKind(record: Failure) {
     return "terminal_failure";
   }
 
-  if (record.event.startsWith("model.") || record.event.startsWith("step.attempt.")) {
+  if (record.event.startsWith("model.")) {
     return "attempt_failure";
   }
 
@@ -80,7 +83,7 @@ function levelOf(record: Failure): "error" | "warning" | "info" {
 // reach Sentry.
 function describe(record: Failure) {
   return {
-    message: `PR Bot ${record.event}`,
+    message: `PR Bot failure: ${record.event}`,
     fingerprint: ["pr-bot", record.event, record.tool ?? "none", record.errorCode ?? "unknown"],
     tags: {
       lifecycle: record.event,
@@ -140,7 +143,9 @@ function metadataOnly(event: ErrorEvent): ErrorEvent | null {
   };
 }
 
-export function setupSentry({ environment }: Pick<ProviderSetupContext, "environment">): void {
+export function setupSentry({
+  environment,
+}: Pick<InstrumentationSetupContext, "environment">): void {
   if (!env.SENTRY_DSN) {
     return;
   }

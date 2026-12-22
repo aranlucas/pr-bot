@@ -3,12 +3,13 @@ import { buildFailureEvent, reportRuntimeFailure } from "../agent/lib/sentry.js"
 
 const modelFailure = {
   source: "pr-bot.runtime",
-  event: "model.call.failed",
+  event: "model.call.settled",
   operationId: "session-1:turn-1:3:0:model:0",
   sessionId: "session-1",
   turnId: "turn-1",
-  stepIndex: 3,
-  attemptIndex: 0,
+  runId: "run-3",
+  attempt: 0,
+  outcome: "failed",
   durationMs: 90_000,
   errorCode: "model_stream_stalled",
   model: "auto",
@@ -28,15 +29,15 @@ test("failure events carry only runtime metadata", () => {
   assert.ok(event);
   assert.strictEqual(event.type, undefined);
   assert.strictEqual(event.level, "warning");
-  assert.strictEqual(event.message, "PR Bot model.call.failed");
+  assert.strictEqual(event.message, "PR Bot failure: model.call.settled");
   assert.deepEqual(event.fingerprint, [
     "pr-bot",
-    "model.call.failed",
+    "model.call.settled",
     "none",
     "model_stream_stalled",
   ]);
   assert.deepEqual(event.tags, {
-    lifecycle: "model.call.failed",
+    lifecycle: "model.call.settled",
     failureKind: "attempt_failure",
     errorCode: "model_stream_stalled",
     model: "auto",
@@ -55,7 +56,7 @@ test("cancelled and abandoned outcomes are not failures", () => {
   assert.isUndefined(
     buildFailureEvent({
       source: "pr-bot.runtime",
-      event: "channel.delivery.failed",
+      event: "delivery.settled",
       operationId: "session-1:delivery-1",
       sessionId: "session-1",
       outcome: "cancelled",
@@ -65,7 +66,7 @@ test("cancelled and abandoned outcomes are not failures", () => {
   assert.ok(
     buildFailureEvent({
       source: "pr-bot.runtime",
-      event: "channel.delivery.failed",
+      event: "delivery.settled",
       operationId: "session-1:delivery-1",
       sessionId: "session-1",
       outcome: "failed",
@@ -87,23 +88,23 @@ test("reported failures are deduplicated by operation and event", () => {
 test("operation and attempt failures are warnings while failed turns are errors", () => {
   const tool = buildFailureEvent({
     source: "pr-bot.runtime",
-    event: "tool.call.failed",
+    event: "call.settled",
     operationId: "session-1:turn-1:3:0:tool:call-1",
     sessionId: "session-1",
-    tool: "github__createPullRequestReview",
-    errorCode: "permission_denied",
+    tool: "github__addPullRequestComment",
+    errorCode: "github_tools.FORBIDDEN",
   });
 
   const turn = buildFailureEvent({
     source: "pr-bot.runtime",
-    event: "turn.failed",
+    event: "turn.settled",
     operationId: "session-1:turn-1",
     sessionId: "session-1",
   });
 
   const stream = buildFailureEvent({
     source: "pr-bot.runtime",
-    event: "model.call.completed",
+    event: "model.call.settled",
     operationId: "session-1:turn-1:3:0:model:0",
     sessionId: "session-1",
     finishReason: "error",
@@ -112,12 +113,19 @@ test("operation and attempt failures are warnings while failed turns are errors"
   assert.strictEqual(tool?.level, "warning");
   assert.deepEqual(tool?.fingerprint, [
     "pr-bot",
-    "tool.call.failed",
-    "github__createPullRequestReview",
-    "permission_denied",
+    "call.settled",
+    "github__addPullRequestComment",
+    "github_tools.FORBIDDEN",
   ]);
   assert.strictEqual(turn?.level, "error");
   assert.strictEqual(stream?.level, "warning");
+});
+
+test("tool error text cannot reach Sentry as an error code", () => {
+  const event = buildFailureEvent({ ...modelFailure, errorCode: "secret text a tool threw" });
+
+  assert.strictEqual(event?.tags?.errorCode, "UNKNOWN");
+  assert.notInclude(JSON.stringify(event), "secret");
 });
 
 test("policy denials remain searchable without creating Sentry failure issues", () => {
@@ -126,12 +134,12 @@ test("policy denials remain searchable without creating Sentry failure issues", 
 
   const denied = {
     source: "pr-bot.runtime",
-    event: "tool.call.failed",
+    event: "call.settled",
     operationId: "denied-merge",
     sessionId: "session-1",
     tool: "github__mergePullRequest",
     errorCode: "TOOL_EXECUTION_DENIED",
-    outcome: "failed",
+    outcome: "rejected",
   };
 
   assert.isUndefined(buildFailureEvent(denied));

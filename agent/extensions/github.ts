@@ -13,25 +13,39 @@ const postedComment = z.object({ id: z.number(), url: z.string() });
 
 export default githubExtension({
   token: githubToken,
-  preset: "code-review",
+  // List tools instead of taking the `code-review` preset. A preset gains tools
+  // in minor releases (1.25 added the write `createCommitStatus`), and its
+  // prompt tells the model to publish reviews, resolve threads, and edit PRs
+  // with tools this bot withholds or gates itself.
   include: [
-    "createOrUpdateFile",
-    "listIssueComments",
+    "getPullRequest",
+    "getPullRequestContext",
+    "listPullRequests",
+    "listPullRequestFiles",
+    "listPullRequestReviews",
+    "listPullRequestReviewThreads",
+    "listCheckRuns",
+    "getCombinedStatus",
+    "getRepository",
+    "getFileContent",
+    "getBlame",
+    "getCommit",
+    "compareCommits",
+    "listCommits",
+    "listBranches",
+    "searchCode",
     "getIssue",
+    "listIssueComments",
     "listLabels",
+    "createOrUpdateFile",
+    "addPullRequestComment",
+    "updatePullRequestComment",
+    "deletePullRequestComment",
+    "replyToReviewComment",
+    "requestReviewers",
     "createLabel",
     "addLabels",
     "removeLabel",
-  ],
-  exclude: [
-    "mergePullRequest",
-    "createPullRequestReview",
-    "createBranch",
-    "createPullRequest",
-    "deleteBranch",
-    "resolveReviewThread",
-    // Can close a PR or change its base branch, which no review step needs.
-    "updatePullRequest",
   ],
   requireApproval: false,
   overrides: {
