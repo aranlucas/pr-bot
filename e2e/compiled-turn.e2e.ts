@@ -22,6 +22,9 @@ const first = randomInt(1_000_000, 900_000_000);
 
 const repositories = [first, first + 1];
 
+// One installation for both, so only the repository can tell their tokens apart.
+const installation = 42;
+
 interface GithubRequest {
   call: string;
   token: string;
@@ -111,7 +114,6 @@ function fixtureServer() {
   const requests: GithubRequest[] = [];
   const results = new Map<number, string[]>();
   const bothStarted = signal();
-  const bothFinished = signal();
   const started = new Set<number>();
 
   async function github(request: IncomingMessage, response: ServerResponse, path: string) {
@@ -143,7 +145,7 @@ function fixtureServer() {
     requests.push({ call, token });
 
     // GitHub hides a repository its token does not cover.
-    if (!token.startsWith(`${id}:`) && !token.startsWith(`installation-${id}:`)) {
+    if (!token.startsWith(`${id}:`) && !token.startsWith(`installation-${installation}:`)) {
       reply(response, { message: "Not Found" }, 404);
     } else if (path.endsWith("/pulls/7")) {
       reply(response, pullRequest(id));
@@ -169,10 +171,6 @@ function fixtureServer() {
         tools.map((message) => JSON.stringify(message.content)),
       );
       stream(response, { role: "assistant", content: "done" }, "stop");
-
-      if (results.size === repositories.length) {
-        bothFinished.settle();
-      }
 
       return;
     }
@@ -220,7 +218,7 @@ function fixtureServer() {
     });
   });
 
-  return { server, requests, results, finished: bothFinished.settled };
+  return { server, requests, results };
 }
 
 async function listen(server: ReturnType<typeof createServer>): Promise<number> {
@@ -251,7 +249,7 @@ async function deliver(origin: string, id: number): Promise<number> {
       default_branch: "main",
       owner: { login: "Acme" },
     },
-    installation: { id },
+    installation: { id: installation },
     sender: { id: 10, login: "author", type: "User" },
   });
 
@@ -269,65 +267,79 @@ async function deliver(origin: string, id: number): Promise<number> {
   return response.status;
 }
 
-async function healthy(origin: string, deadline = Date.now() + 30_000): Promise<void> {
-  const response = await fetch(`${origin}/eve/v1/health`).catch(() => null);
-
-  if (response?.ok) {
+async function until(
+  check: () => boolean | Promise<boolean>,
+  failure: () => string,
+  deadline = Date.now() + 30_000,
+): Promise<void> {
+  if (await check()) {
     return;
   }
 
   if (Date.now() > deadline) {
-    throw new Error("The compiled server did not become healthy");
+    throw new Error(failure());
   }
 
-  await sleep(200);
-  await healthy(origin, deadline);
+  await sleep(100);
+  await until(check, failure, deadline);
 }
 
-test("concurrent compiled turns each act only on their own signed repository", async () => {
-  const fixture = fixtureServer();
-  const fixtureUrl = `http://127.0.0.1:${await listen(fixture.server)}`;
-  const port = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+async function healthy(origin: string): Promise<boolean> {
+  const response = await fetch(`${origin}/eve/v1/health`).catch(() => null);
 
-  const env = {
-    PATH: process.env.PATH,
-    HOME: process.env.HOME,
-    GITHUB_APP_ID: "123",
-    GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
-    GITHUB_WEBHOOK_SECRET: secret,
-    FREELLM_API_KEY: "fixture-model-key",
-    FREELLM_API_BASE_URL: `${fixtureUrl}/v1`,
-    GITHUB_FIXTURE_URL: fixtureUrl,
-    SANDBOX_ENABLED: "false",
-    EVE_TELEMETRY_DISABLED: "1",
-  };
+  return response?.ok ?? false;
+}
 
-  await promisify(execFile)(process.execPath, [eve, "build", "--skip-sandbox-prewarm"], {
-    env,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-
+function start(port: number, env: NodeJS.ProcessEnv) {
   const preload = new URL("support/offline-fetch.ts", import.meta.url).href;
 
-  const server = spawn(process.execPath, [eve, "start", "--port", String(port)], {
+  return spawn(process.execPath, [eve, "start", "--port", String(port)], {
     env: { ...env, NODE_OPTIONS: `--import ${preload}` },
     stdio: ["ignore", "ignore", "inherit"],
     // Its own group, because eve starts the server as a child process.
     detached: true,
   });
+}
+
+test("concurrent compiled turns each act only on their own signed repository", async () => {
+  const fixture = fixtureServer();
+  let server: ReturnType<typeof start> | undefined;
 
   try {
-    await healthy(origin);
-    expect(await Promise.all(repositories.map((id) => deliver(origin, id)))).toEqual([200, 200]);
+    const fixtureUrl = `http://127.0.0.1:${await listen(fixture.server)}`;
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
-    await Promise.race([
-      fixture.finished,
-      sleep(30_000).then(() => {
-        throw new Error(`Turns did not finish: ${JSON.stringify(fixture.requests)}`);
-      }),
-    ]);
+    const env = {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      GITHUB_APP_ID: "123",
+      GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
+      GITHUB_WEBHOOK_SECRET: secret,
+      FREELLM_API_KEY: "fixture-model-key",
+      FREELLM_API_BASE_URL: `${fixtureUrl}/v1`,
+      GITHUB_FIXTURE_URL: fixtureUrl,
+      SANDBOX_ENABLED: "false",
+      EVE_TELEMETRY_DISABLED: "1",
+    };
+
+    await promisify(execFile)(process.execPath, [eve, "build", "--skip-sandbox-prewarm"], {
+      env,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    server = start(port, env);
+
+    await until(
+      () => healthy(origin),
+      () => "The compiled server did not become healthy",
+    );
+    expect(await Promise.all(repositories.map((id) => deliver(origin, id)))).toEqual([200, 200]);
+    await until(
+      () => fixture.results.size === repositories.length,
+      () => `Turns did not finish: ${JSON.stringify(fixture.requests)}`,
+    );
 
     // The model omitted owner, repo, and number; the signed PR supplied them.
     const writes = fixture.requests.filter(({ call }) =>
@@ -351,7 +363,7 @@ test("concurrent compiled turns each act only on their own signed repository", a
       expect(otherWrite).toContain("signed");
     }
   } finally {
-    if (server.pid && server.exitCode === null) {
+    if (server?.pid && server.exitCode === null) {
       process.kill(-server.pid);
     }
 

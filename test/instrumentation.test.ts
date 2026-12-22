@@ -130,7 +130,7 @@ test("failed model attempts retain model identity after worker replacement witho
     {
       type: "model.call.settled",
       outcome: "failed",
-      errorType: "model_stream_stalled",
+      errorType: "ModelStreamStalledError",
       idempotencyKey: "failed-model",
       scope,
       error: new Error("secret upstream headers"),
@@ -144,13 +144,19 @@ test("failed model attempts retain model identity after worker replacement witho
   assert.include(line, '"durationMs":90000');
   assert.include(line, '"level":"warning"');
   assert.include(line, '"failureKind":"attempt_failure"');
-  assert.include(line, '"errorCode":"model_stream_stalled"');
+  assert.include(line, '"errorCode":"ModelStreamStalledError"');
   assert.notInclude(line, "secret");
 });
 
-// One GitHub tool call, settled on a different worker from the one that started it.
+const commentCall: Pick<InstrumentationEvent<"call.requested">, "capability" | "toolName"> = {
+  capability: { kind: "tool", name: "github__addPullRequestComment" },
+  toolName: "github__addPullRequestComment",
+};
+
+// One call, settled on a different worker from the one that started it.
 async function settleTool(
   settled: Pick<InstrumentationEvent<"call.settled">, "outcome" | "errorCode" | "output" | "error">,
+  requested = commentCall,
 ) {
   const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   const errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -165,9 +171,8 @@ async function settleTool(
       idempotencyKey: "tool-4",
       callId: "call-4",
       scope,
-      capability: { kind: "tool", name: "github__addPullRequestComment" },
+      ...requested,
       frameworkTool: false,
-      toolName: "github__addPullRequestComment",
       input: { body: "secret review", token: "secret token" },
     },
     ctx,
@@ -197,13 +202,26 @@ test("a failed GitHub call reports its tool, code and latency without upstream c
   assert.notInclude(output + errors, "secret");
 });
 
-test("an error code that is really upstream text is withheld", async () => {
-  const { output, errors } = await settleTool({
-    outcome: "failed",
-    errorCode: "secret text a tool threw",
-  });
+test.each(["secret text a tool threw", "SECRET_TOKEN_VALUE", "github_tools.SECRET"])(
+  "the upstream error code %j is withheld whatever the call's outcome",
+  async (errorCode) => {
+    const failed = await settleTool({ outcome: "failed", errorCode });
+    const interrupted = await settleTool({ outcome: "interrupted", errorCode });
 
-  assert.include(errors, '"errorCode":"UNKNOWN"');
+    assert.include(failed.errors, '"errorCode":"UNKNOWN"');
+    assert.include(interrupted.output, '"errorCode":"UNKNOWN"');
+    assert.notMatch(JSON.stringify([failed, interrupted]), /secret/iu);
+  },
+);
+
+test("a skill name the model typed is not reported", async () => {
+  const { output, errors } = await settleTool(
+    { outcome: "failed", errorCode: "TOOL_FAILED" },
+    { capability: { kind: "skill", name: "secret-skill" }, toolName: "secret-skill" },
+  );
+
+  assert.include(output, '"tool":"skill"');
+  assert.include(errors, '"tool":"skill"');
   assert.notInclude(output + errors, "secret");
 });
 
@@ -218,6 +236,7 @@ test("a policy denial and a successful call are not failures", async () => {
 
   assert.strictEqual(denied.errors + completed.errors, "");
   assert.include(denied.output, '"errorCode":"TOOL_EXECUTION_DENIED"');
+  assert.include(denied.output, '"failureKind":"policy_denial"');
   assert.include(completed.output, '"outcome":"completed"');
   assert.notInclude(denied.output + completed.output, "secret");
 });

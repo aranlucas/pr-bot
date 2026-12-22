@@ -6,9 +6,55 @@ import {
   makeNodeTransport,
   type ErrorEvent,
 } from "@sentry/node";
+import { githubToolsErrors } from "@github-tools/sdk/eve-runtime";
 import type { InstrumentationSetupContext } from "eve/instrumentation";
 import { z } from "zod";
 import { env } from "@/env";
+
+// A tool can fail with any text, and eve reads a code out of it, so report only
+// codes GitHub Tools and eve define.
+const knownErrorCodes = [
+  ...Object.keys(githubToolsErrors).map((code) => `github_tools.${code}`),
+  "ACTION_RESULT_FAILED",
+  "CALL_FAILED",
+  "COMPACTION_FAILED",
+  "DELIVERY_FAILED",
+  "INTERRUPTED",
+  "INVALID_TOOL_INPUT",
+  "MODEL_CALL_FAILED",
+  "OUTPUT_SCHEMA_NOT_FULFILLED",
+  "SCHEDULE_FAILED",
+  "SESSION_FAILED",
+  "SESSION_USAGE_LIMIT_REACHED",
+  "STEP_INTERRUPTED",
+  "TASK_FAILED",
+  "TOOL_ERROR",
+  "TOOL_EXECUTION_DENIED",
+  "TOOL_FAILED",
+  "TURN_DEADLINE_EXCEEDED",
+  "TURN_FAILED",
+  "TURN_STEP_LIMIT",
+  "UNAVAILABLE",
+  "WORKFLOW_STREAM_WRITE_FAILED",
+  "session_stranded",
+  // Names eve keeps for a failed model call when error content is withheld.
+  "AI_APICallError",
+  "AI_LoadAPIKeyError",
+  "AI_RetryError",
+  "ContentFilteredModelResponseError",
+  "EmptyModelResponseError",
+  "GatewayAuthenticationError",
+  "GatewayInternalServerError",
+  "GatewayInvalidRequestError",
+  "GatewayModelNotFoundError",
+  "GatewayRateLimitError",
+  "GatewayTimeoutError",
+  "ModelCredentialFailure",
+  "ModelStreamStalledError",
+];
+
+/** The code when it is one GitHub Tools or eve defines, else `UNKNOWN`. */
+export const reportableErrorCode = z.enum(knownErrorCodes).optional().catch("UNKNOWN");
 
 const failure = z.object({
   source: z.literal("pr-bot.runtime"),
@@ -26,12 +72,7 @@ const failure = z.object({
   channel: z.string().optional(),
   deliveryId: z.string().optional(),
   requestId: z.string().optional(),
-  // Eve can lift this from a tool's error text, so accept only code-shaped values.
-  errorCode: z
-    .string()
-    .regex(/^[\w.:-]{1,80}$/u)
-    .optional()
-    .catch("UNKNOWN"),
+  errorCode: reportableErrorCode,
   outcome: z.string().optional(),
   finishReason: z.string().optional(),
   responseModelId: z.string().optional(),

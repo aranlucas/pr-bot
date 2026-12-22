@@ -11,7 +11,7 @@ const modelFailure = {
   attempt: 0,
   outcome: "failed",
   durationMs: 90_000,
-  errorCode: "model_stream_stalled",
+  errorCode: "ModelStreamStalledError",
   model: "auto",
   provider: "freellmapi.chat",
 };
@@ -34,12 +34,12 @@ test("failure events carry only runtime metadata", () => {
     "pr-bot",
     "model.call.settled",
     "none",
-    "model_stream_stalled",
+    "ModelStreamStalledError",
   ]);
   assert.deepEqual(event.tags, {
     lifecycle: "model.call.settled",
     failureKind: "attempt_failure",
-    errorCode: "model_stream_stalled",
+    errorCode: "ModelStreamStalledError",
     model: "auto",
     provider: "freellmapi.chat",
   });

@@ -4,7 +4,13 @@ import {
   type InstrumentationEvent,
 } from "eve/instrumentation";
 import { z } from "zod";
-import { closeSentry, flushSentry, reportRuntimeFailure, setupSentry } from "@/sentry";
+import {
+  closeSentry,
+  flushSentry,
+  reportableErrorCode,
+  reportRuntimeFailure,
+  setupSentry,
+} from "@/sentry";
 
 type RuntimeEvent = InstrumentationEvent<
   | "session.started"
@@ -83,10 +89,10 @@ function eventDetails(event: RuntimeEvent, ctx: InstrumentationContext) {
       ctx.state.set({
         kind: "tool",
         startedAtMs: event.startedAtMs ?? Date.now(),
-        tool: event.toolName,
+        tool: invoked(event),
       });
 
-      return { tool: event.toolName, callId: event.callId, kind: event.capability.kind };
+      return { tool: invoked(event), callId: event.callId, kind: event.capability.kind };
     case "call.settled":
       return {
         tool: started?.kind === "tool" ? started.tool : undefined,
@@ -111,6 +117,18 @@ function eventDetails(event: RuntimeEvent, ctx: InstrumentationContext) {
   }
 }
 
+/**
+ * What a call invokes. A skill's or subagent's name is whatever the model typed,
+ * before eve looks it up, so only a tool's own name is reported.
+ */
+function invoked({ capability, toolName }: InstrumentationEvent<"call.requested">): string {
+  if (capability.kind !== "tool") {
+    return capability.kind;
+  }
+
+  return /^[\w-]{1,64}$/u.test(toolName) ? toolName : "unknown";
+}
+
 function logEvent(event: RuntimeEvent, ctx: InstrumentationContext): void {
   const record = {
     source: "pr-bot.runtime",
@@ -127,9 +145,16 @@ function logEvent(event: RuntimeEvent, ctx: InstrumentationContext): void {
   };
 
   const details = eventDetails(event, ctx);
-  const metadata = { ...record, ...details };
 
+  const errorCode = reportableErrorCode.parse(
+    "errorCode" in details ? details.errorCode : undefined,
+  );
+
+  const metadata = { ...record, ...details, errorCode };
+
+  // A denied call is `rejected`, and `reportRuntimeFailure` labels it a policy denial.
   if (
+    errorCode === "TOOL_EXECUTION_DENIED" ||
     ("outcome" in details && details.outcome === "failed") ||
     ("finishReason" in details && details.finishReason === "error")
   ) {
