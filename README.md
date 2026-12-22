@@ -181,8 +181,8 @@ extension's write tools and the bot's merge, review, and auto-merge tools,
 including the GraphQL state they read first, get write permissions, within the
 App's grant. Eve's GitHub channel mints its own token for reactions, issue
 replies, PR context, the first freshness read, and the optional sandbox checkout.
-That one covers the whole installation; GitHub Tools calls and the bot's own
-operations never use it. Account checks use authenticated `GET /app`,
+That one covers the whole installation; GitHub Tools calls, reviews, merges,
+and auto-merge changes never use it. Account checks use authenticated `GET /app`,
 not the mention alias. Only successful App identity reads are cached; restart the
 process after changing the App slug.
 
@@ -285,7 +285,7 @@ the SDK finished the stream, not that a review was delivered. Waiting sessions
 can contain completed turns, and durable replay can repeat log lines.
 
 These records and Sentry exclude prompts, review text, tool arguments/results,
-raw errors, and credentials. Eve separately logs each failed tool call, including
+raw errors, and credentials. Call and response IDs are the model provider's own. Eve separately logs each failed tool call, including
 GitHub's error message, to the server log. Sentry deduplicates by operation/event identity and
 excludes cancelled turns and policy denials, though a model call that a
 cancellation cut short can still appear as a warning. This privacy contract does not change

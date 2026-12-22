@@ -1,3 +1,4 @@
+import { GITHUB_TOOL_NAMES } from "@github-tools/sdk/eve-runtime";
 import {
   defineInstrumentation,
   type InstrumentationContext,
@@ -117,16 +118,28 @@ function eventDetails(event: RuntimeEvent, ctx: InstrumentationContext) {
   }
 }
 
-/**
- * What a call invokes. A skill's or subagent's name is whatever the model typed,
- * before eve looks it up, so only a tool's own name is reported.
- */
-function invoked({ capability, toolName }: InstrumentationEvent<"call.requested">): string {
-  if (capability.kind !== "tool") {
-    return capability.kind;
+// Eve also reports a call to a tool that does not exist, under whatever name the
+// model typed, so name only the tools this agent can have.
+const ownTools = new Set([
+  ...Object.values(GITHUB_TOOL_NAMES).map((name) => `github__${name}`),
+  "context7__query-docs",
+  "context7__resolve-library-id",
+  "disable-auto-merge",
+  "enable-auto-merge",
+  "freellm__web_search",
+  "merge-reviewed-pull-request",
+  "publish-pull-request-review",
+  "record-merge-assessment",
+]);
+
+/** What a call invokes. Skill and subagent names are the model's text too. */
+function invoked(event: InstrumentationEvent<"call.requested">): string {
+  if (event.capability.kind !== "tool") {
+    return event.capability.kind;
   }
 
-  return /^[\w-]{1,64}$/u.test(toolName) ? toolName : "unknown";
+  // Eve sets `frameworkTool` only for a name it registered itself.
+  return event.frameworkTool || ownTools.has(event.toolName) ? event.toolName : "unknown";
 }
 
 function logEvent(event: RuntimeEvent, ctx: InstrumentationContext): void {

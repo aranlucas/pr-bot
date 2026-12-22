@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { assert, afterEach, test, vi } from "vitest";
 import type {
   InstrumentationContext,
@@ -224,6 +225,32 @@ test("a skill name the model typed is not reported", async () => {
   assert.include(errors, '"tool":"skill"');
   assert.notInclude(output + errors, "secret");
 });
+
+test("a tool name that does not exist is not reported", async () => {
+  // Eve reports the model's name for it, with an ordinary tool's capability.
+  const { output, errors } = await settleTool(
+    { outcome: "failed", errorCode: "ACTION_RESULT_FAILED" },
+    { capability: { kind: "tool", name: "secretTool" }, toolName: "secretTool" },
+  );
+
+  assert.include(output, '"tool":"unknown"');
+  assert.include(errors, '"tool":"unknown"');
+  assert.notInclude(output + errors, "secret");
+});
+
+test.each(readdirSync(new URL("../agent/tools", import.meta.url)))(
+  "a call to the tool in %s is reported by name",
+  async (file) => {
+    const toolName = file.replace(/\.ts$/u, "");
+
+    const { output } = await settleTool(
+      { outcome: "completed" },
+      { capability: { kind: "tool", name: toolName }, toolName },
+    );
+
+    assert.include(output, `"tool":"${toolName}"`);
+  },
+);
 
 test("a policy denial and a successful call are not failures", async () => {
   const denied = await settleTool({
