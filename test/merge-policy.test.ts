@@ -50,9 +50,24 @@ const assessment = {
   rationale: "Documentation correction with no runtime effects; all changed files reviewed.",
 } satisfies z.infer<typeof assessmentInput>;
 
-/** Any request but a read or minting a token. */
+/** Any request but a read, a GraphQL query, or minting a token. */
 function isWrite(call: string): boolean {
-  return !call.startsWith("GET ") && call !== "POST /app/installations/99/access_tokens";
+  return !/^(GET|QUERY) /u.test(call) && call !== "POST /app/installations/99/access_tokens";
+}
+
+const graphqlOperation = z.object({ query: z.string() });
+
+/** GraphQL sends reads as POST too, so name queries apart from mutations. */
+function verb(path: string, init?: RequestInit): string {
+  const method = init?.method ?? "GET";
+
+  if (path !== "/graphql") {
+    return method;
+  }
+
+  const { query } = graphqlOperation.parse(JSON.parse(z.string().parse(init?.body)));
+
+  return query.trimStart().startsWith("query ") ? "QUERY" : method;
 }
 
 function unexpected(): never {
@@ -74,6 +89,7 @@ const ctx: ToolContext = {
           conversation_kind: "pull_request",
           pull_request_number: "42",
           installation_id: "99",
+          repository_id: "123",
         },
       },
     },
@@ -218,7 +234,7 @@ async function fixture() {
     const url = new URL(request instanceof Request ? request.url : request.toString());
     const path = url.pathname;
     const method = init?.method ?? "GET";
-    calls.push(`${method} ${path}`);
+    calls.push(`${verb(path, init)} ${path}`);
     const authorization = new Headers(init?.headers).get("authorization");
 
     if (path === "/app") {
@@ -231,19 +247,13 @@ async function fixture() {
       );
     }
 
-    if (path === "/repos/policy/app/installation") {
-      assert.ok(authorization?.startsWith("bearer ey"));
-
-      return Promise.resolve(Response.json({ id: 99 }));
-    }
-
     if (path === "/app/installations/99/access_tokens") {
       assert.ok(authorization?.startsWith("bearer ey"));
 
       // Every token is scoped to the one repository; only writes may write.
       const scope = z
         .object({
-          repositories: z.tuple([z.literal("app")]),
+          repository_ids: z.tuple([z.literal(123)]),
           permissions: z.object({ contents: z.enum(["read", "write"]) }),
         })
         .parse(JSON.parse(z.string().parse(init?.body)));
@@ -894,9 +904,32 @@ test("a ready approved head uses the reviewed-head merge path without enabling a
   f.queueState.repository.pullRequest.mergeStateStatus = "CLEAN";
   assert.deepInclude(await f.queue(), { status: "ready" });
   assert.deepEqual(f.mutations, []);
+  // The merge tool owns the readiness check; "ready" must not pay for another.
+  assert.notInclude(f.calls, "GET /repos/policy/app/pulls/42");
   assert.strictEqual(await f.merge(), "not-applicable");
   assert.strictEqual(f.calls.at(-1), "PUT /repos/policy/app/pulls/42/merge");
 });
+
+test.each(["pending checks", "paused"])(
+  "GitHub reporting a clean merge state cannot bypass the bot's own gate: %s",
+  async (condition) => {
+    const f = await fixture();
+    await recordAssessment.execute({ ...assessment }, ctx);
+    f.queueState.repository.pullRequest.mergeStateStatus = "CLEAN";
+
+    if (condition === "pending checks") {
+      f.data.checkRuns[0].status = "in_progress";
+      f.data.checkRuns[0].conclusion = null;
+    } else {
+      f.data.labels = ["pr-bot:paused"];
+    }
+
+    await f.queue();
+    assert.deepInclude(await f.merge(), { type: "denied" });
+    assert.deepEqual(f.mutations, []);
+    assert.deepEqual(f.mergeBodies, []);
+  },
+);
 
 test("queueing requires a published approval at the assessed head", async () => {
   const f = await fixture();

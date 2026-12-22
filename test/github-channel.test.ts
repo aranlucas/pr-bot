@@ -66,9 +66,24 @@ const submittedReview = {
   submitted_at: "2026-10-23T00:00:00Z",
 };
 
-function automaticEvent() {
+/** The payload fields the trust gate reads: a member's PR from a branch in this repository. */
+const trusted = {
+  author_association: "OWNER",
+  user: envelope.sender,
+  head: { sha: "head", repo: { id: repository.id } },
+  base: { sha: "base", repo: { id: repository.id } },
+};
+
+interface AuthorChanges {
+  author_association?: string;
+  user?: typeof envelope.sender | null;
+  head?: { sha: string; repo: { id: number } | null };
+}
+
+function automaticEvent(changes: AuthorChanges = {}, sender = envelope.sender) {
   return JSON.stringify({
     ...envelope,
+    sender,
     action: "synchronize",
     pull_request: {
       number: 7,
@@ -76,8 +91,8 @@ function automaticEvent() {
       merged: false,
       draft: false,
       labels: [],
-      head: { sha: "head" },
-      base: { sha: "base" },
+      ...trusted,
+      ...changes,
     },
   });
 }
@@ -500,8 +515,7 @@ describe("native GitHub webhook integration", () => {
             merged: false,
             draft: false,
             labels: [],
-            head: { sha: "head" },
-            base: { sha: "base" },
+            ...trusted,
           },
         }),
       );
@@ -547,7 +561,7 @@ describe("native GitHub webhook integration", () => {
         JSON.stringify({
           ...envelope,
           action,
-          pull_request: { number: 7, ...pr, head: { sha: "head" }, base: { sha: "base" } },
+          pull_request: { number: 7, ...trusted, ...pr },
         }),
       );
 
@@ -555,6 +569,65 @@ describe("native GitHub webhook integration", () => {
       assert.strictEqual(f.deliveries.length, 0);
     },
   );
+
+  const dependabot = { id: 49699333, login: "dependabot[bot]", type: "Bot" };
+  const fork = { sha: "head", repo: { id: 456 } };
+
+  test.each([
+    { name: "a collaborator's branch", changes: { author_association: "COLLABORATOR" } },
+    { name: "a member's own fork", changes: { author_association: "MEMBER", head: fork } },
+    {
+      name: "Dependabot's branch",
+      changes: { author_association: "NONE", user: dependabot },
+      sender: dependabot,
+    },
+  ])("an automatic review starts for $name", async ({ changes, sender }) => {
+    const f = fixture();
+
+    await f.dispatch("pull_request", automaticEvent(changes, sender));
+
+    assert.lengthOf(f.deliveries, 1);
+  });
+
+  test.each([
+    { name: "a stranger", changes: { author_association: "NONE" } },
+    { name: "a past contributor", changes: { author_association: "CONTRIBUTOR" } },
+    { name: "a missing association", changes: { author_association: undefined } },
+    { name: "a missing author", changes: { user: null } },
+    {
+      name: "someone else's push to the fork behind an owner's PR",
+      changes: { head: fork },
+      sender: { id: 11, login: "fork-owner", type: "User" },
+    },
+    { name: "a deleted fork", changes: { head: { sha: "head", repo: null } } },
+    {
+      name: "a user named like Dependabot",
+      changes: { author_association: "NONE", user: { ...dependabot, id: 5, type: "User" } },
+    },
+    {
+      name: "Dependabot content served from a fork",
+      changes: { author_association: "NONE", user: dependabot, head: fork },
+      sender: dependabot,
+    },
+  ])("no automatic review or GitHub read for $name", async ({ changes, sender }) => {
+    const f = fixture();
+
+    const response = await f.dispatch("pull_request", automaticEvent(changes, sender));
+
+    assert.strictEqual(response.status, 200);
+    assert.lengthOf(f.deliveries, 0);
+    assert.lengthOf(vi.mocked(globalThis.fetch).mock.calls, 0);
+  });
+
+  test("a trusted mention can still request a review of a stranger's PR", async () => {
+    const f = fixture();
+
+    await f.dispatch("pull_request", automaticEvent({ author_association: "NONE" }));
+    assert.lengthOf(f.deliveries, 0);
+    await f.dispatch("issue_comment", prMentionEvent("OWNER"));
+
+    assert.lengthOf(f.deliveries, 1);
+  });
 
   test("a mention can request a review on a paused PR", async () => {
     const f = fixture();

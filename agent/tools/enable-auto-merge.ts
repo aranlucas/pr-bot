@@ -1,8 +1,9 @@
 import { createOctokit } from "@github-tools/sdk";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { githubBotLogin, githubToken } from "@/github";
+import { githubBotLogin, sessionToken } from "@/github";
 import { currentPullRequest } from "@/github-context";
+import { currentMergeAssessment } from "@/merge-assessment";
 import { approveMerge } from "@/merge-policy";
 
 const autoMergeState = z.object({
@@ -34,7 +35,7 @@ const autoMergeState = z.object({
 
 export default defineTool({
   description:
-    "Check merge readiness after publishing a clean approval. Queue GitHub squash auto-merge while required approvals or checks are pending; requires repository auto-merge and branch protection that dismisses stale approvals. For queued results, update the existing summary to confirm GitHub owns the wait, then finish. A ready result permits trying merge-reviewed-pull-request. For blocked results, update the summary with the reason and finish. A merged result ends the turn immediately.",
+    "Check merge readiness after publishing a clean approval. Queue GitHub squash auto-merge while required approvals or checks are pending; requires repository auto-merge and branch protection that dismisses stale approvals. For queued results, update the existing summary to confirm GitHub owns the wait, then finish. A ready result permits trying merge-reviewed-pull-request, which runs the full readiness check. For blocked results, update the summary with the reason and finish. A merged result ends the turn immediately.",
   inputSchema: z.object({}),
   async execute(_input, ctx) {
     // SDK 1.18 has no auto-merge tool; its public Octokit client covers the
@@ -45,28 +46,23 @@ export default defineTool({
       return { status: "blocked", reason: "A signed GitHub PR invocation is required." };
     }
 
-    const decision = await approveMerge(
-      {
-        ...ctx,
-        approvedTools: new Set<string>(),
-        toolInput: { ...target, mergeMethod: "squash" },
-      },
-      true,
-    );
+    // Bind every later check to the head assessed when this call began. A
+    // concurrent reassessment can replace session state during the reads below.
+    const recorded = currentMergeAssessment(ctx);
 
-    if (decision.type === "denied") {
+    if (recorded?.status !== "eligible") {
       return {
         status: "blocked",
-        reason: decision.reason,
+        reason: "Merge blocked: record an eligible assessment in this turn before merging.",
       };
     }
+
+    const { headSha } = recorded.assessment;
 
     try {
       ctx.abortSignal.throwIfAborted();
 
-      const octokit = createOctokit(
-        await githubToken({ toolName: ctx.toolName, ...target }, "write"),
-      );
+      const octokit = createOctokit(await sessionToken(ctx, "write"));
 
       const state = autoMergeState.safeParse(
         await octokit.graphql(
@@ -97,7 +93,7 @@ export default defineTool({
 
       const pr = state.data.repository.pullRequest;
 
-      if (pr.headRefOid !== decision.headSha) {
+      if (pr.headRefOid !== headSha) {
         return { status: "blocked", reason: "The PR head changed; review the new changes." };
       }
 
@@ -110,24 +106,31 @@ export default defineTool({
         };
       }
 
+      // Nothing is left to queue. The merge tool runs the full readiness check
+      // immediately before its pinned write, so an earlier copy proves nothing.
       if (pr.mergeStateStatus === "CLEAN") {
-        const ready = await approveMerge({
+        return {
+          status: "ready",
+          reason:
+            "Use merge-reviewed-pull-request; it checks readiness and pins the reviewed head.",
+        };
+      }
+
+      const decision = await approveMerge(
+        {
           ...ctx,
           approvedTools: new Set<string>(),
           toolInput: { ...target, mergeMethod: "squash" },
-        });
+        },
+        true,
+      );
 
-        if (ready.type === "denied") {
-          return { status: "blocked", reason: ready.reason };
-        }
+      if (decision.type === "denied") {
+        return { status: "blocked", reason: decision.reason };
+      }
 
-        return ready.headSha === decision.headSha
-          ? {
-              status: "ready",
-              reason:
-                "Use merge-reviewed-pull-request; it rechecks readiness and pins the reviewed head.",
-            }
-          : { status: "blocked", reason: "The PR head changed; review the new changes." };
+      if (decision.headSha !== headSha) {
+        return { status: "blocked", reason: "The PR head changed; review the new changes." };
       }
 
       const protection = pr.baseRef?.branchProtectionRule;
@@ -169,7 +172,7 @@ export default defineTool({
             {
               input: {
                 pullRequestId: pr.id,
-                expectedHeadOid: decision.headSha,
+                expectedHeadOid: headSha,
                 mergeMethod: "SQUASH",
               },
               request: { signal: ctx.abortSignal },

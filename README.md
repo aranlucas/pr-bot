@@ -73,7 +73,11 @@ Shared helpers live in `agent/lib/`, imported as
   organization membership as `CONTRIBUTOR`; make the membership public or add
   the person as a collaborator.
 - An open, non-draft PR opened, reopened, marked ready, or updated with commits
-  (`opened`, `reopened`, `ready_for_review`, `synchronize`).
+  (`opened`, `reopened`, `ready_for_review`, `synchronize`), when its author is
+  the repository owner, an organization member, or a collaborator. A PR from a
+  fork also needs its author to have caused the event. Dependabot counts for its
+  own branches in the repository. For any other PR, a trusted person can mention
+  the bot to request a review.
 
 Automatic events skip `pr-bot:paused`, stale heads, and heads with a submitted
 approval, comment review, or change request from this App. Pending and dismissed
@@ -165,10 +169,12 @@ low reasoning, but the router and provider must forward and honor it. The
 [reliability notes](docs/reliability-research.md#model-routing-and-invocation-budget)
 record an observed forwarding gap and the validation needed before tuning.
 
-Installation tokens are selected per target repository and cover only that
-repository. Reads get read-only permissions. Only the extension's write tools
-and the bot's merge, review, and auto-merge writes get write permissions, within
-the App's grant. Extension reads can still name another repository the App is
+Every installation token covers one repository. The bot's own checks and writes
+use the installation and repository IDs from the signed webhook, so they need no
+lookup and cannot reach another repository; extension calls look up the
+installation of the repository they name. Reads get read-only permissions. Only
+the extension's write tools and the bot's merge, review, and auto-merge writes
+get write permissions, within the App's grant. Extension reads can still name another repository the App is
 installed on: extension 0.9 applies approval overrides only to write tools, and
 its token callback receives no session to check against. Unscoped GitHub calls
 without `owner` and `repo` fail. Account checks use authenticated `GET /app`, not
@@ -294,5 +300,5 @@ available. Label, PR, summary, reply, and reviewer writes must also name the
 signed PR. Comment edits and deletions may only touch the bot's own comments on
 that PR, read fresh from GitHub. File fixes may only commit to its head branch
 when that branch is in the same repository, never to the default branch or a
-fork. Repository installation discovery is refreshed for token selection,
-while Octokit retains responsibility for caching installation tokens.
+fork. Installation discovery for extension calls is never cached; Octokit caches
+the installation tokens themselves.

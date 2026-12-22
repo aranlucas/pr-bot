@@ -1,7 +1,7 @@
 import { executeGithubEveTool } from "@github-tools/sdk/eve-runtime";
 import type { ApprovalContext } from "eve/tools/approval";
 import { z } from "zod";
-import { githubToken } from "@/github";
+import { sessionToken } from "@/github";
 import { approveMerge } from "@/merge-policy";
 import { currentPullRequest, samePullRequest } from "@/github-context";
 import { currentMergeAssessment } from "@/merge-assessment";
@@ -43,7 +43,11 @@ export async function approveReview(ctx: ApprovalContext): Promise<ReviewDecisio
     ctx.abortSignal.throwIfAborted();
 
     const fresh = currentHead.parse(
-      await executeGithubEveTool("getPullRequest", { ...target }, { token: githubToken }),
+      await executeGithubEveTool(
+        "getPullRequest",
+        { ...target },
+        { token: () => sessionToken(ctx, "read") },
+      ),
     );
 
     ctx.abortSignal.throwIfAborted();

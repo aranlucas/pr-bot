@@ -6,7 +6,6 @@ import githubMount from "../agent/extensions/github.js";
 const commentWrites = ["updatePullRequestComment", "deletePullRequestComment"] as const;
 
 const pullNumberWrites = [
-  "updatePullRequest",
   "addPullRequestComment",
   "replyToReviewComment",
   "requestReviewers",
@@ -66,6 +65,8 @@ async function approve(
               principalType: "user",
               attributes: {
                 repository: signed.repository,
+                installation_id: "31",
+                repository_id: "123",
                 ...(signed.kind && { conversation_kind: signed.kind }),
                 ...(signed.number !== undefined && {
                   pull_request_number: String(signed.number),
@@ -204,7 +205,7 @@ interface PullRequestFixture {
   number: number;
   state: string;
   head: { ref: string; repo: { full_name: string } | null };
-  base: { ref: string; repo: { full_name: string } };
+  base: { ref: string; repo: { full_name: string; default_branch: string } };
 }
 
 describe("createOrUpdateFile", () => {
@@ -212,7 +213,7 @@ describe("createOrUpdateFile", () => {
     number: 7,
     state: "open",
     head: { ref: "feature", repo: { full_name: "Acme/App" } },
-    base: { ref: "main", repo: { full_name: "Acme/App" } },
+    base: { ref: "main", repo: { full_name: "Acme/App", default_branch: "main" } },
   };
 
   // A null PR makes the read fail with 404. Octokit retries 5xx responses.
@@ -224,12 +225,6 @@ describe("createOrUpdateFile", () => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url.pathname}`);
       const authorization = new Headers(init?.headers).get("authorization");
-
-      if (url.pathname === "/repos/Acme/App/installation") {
-        assert.ok(authorization?.startsWith("bearer ey"));
-
-        return Promise.resolve(Response.json({ id: 31 }));
-      }
 
       if (url.pathname === "/app/installations/31/access_tokens") {
         return Promise.resolve(
@@ -282,6 +277,18 @@ describe("createOrUpdateFile", () => {
 
   test("denies the base branch", async () => {
     stubGitHub();
+
+    assert.deepInclude(await approve("createOrUpdateFile", signedPr, { ...fix, branch: "main" }), {
+      type: "denied",
+    });
+  });
+
+  test("denies a head that is the default branch, as in a release PR", async () => {
+    stubGitHub({
+      ...sameRepositoryHead,
+      head: { ref: "main", repo: { full_name: "Acme/App" } },
+      base: { ref: "release", repo: { full_name: "Acme/App", default_branch: "main" } },
+    });
 
     assert.deepInclude(await approve("createOrUpdateFile", signedPr, { ...fix, branch: "main" }), {
       type: "denied",
@@ -376,12 +383,6 @@ describe.each(commentWrites)("%s", (tool) => {
         assert.ok(authorization?.startsWith("bearer ey"));
 
         return Promise.resolve(Response.json({ id: 5335315, slug: "patchling-pr" }));
-      }
-
-      if (url.pathname === "/repos/Acme/App/installation") {
-        assert.ok(authorization?.startsWith("bearer ey"));
-
-        return Promise.resolve(Response.json({ id: 31 }));
       }
 
       if (url.pathname === "/app/installations/31/access_tokens") {

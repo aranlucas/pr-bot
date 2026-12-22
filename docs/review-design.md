@@ -57,9 +57,16 @@ status before a direct merge. Approval and queueing also accept a check that is
 still running: queueing hands the merge to GitHub only while branch protection
 still blocks it, and the bot's own merge needs a completed success. Fork heads
 are never approved, queued, or merged, because anyone can open one and PR text
-is the main prompt-injection channel. The PR author's `author_association` is
-not gated: the bot has merged a Dependabot PR (aranlucas/lucas-kit#25, author
-association `CONTRIBUTOR`), so that rule is the maintainer's call.
+is the main prompt-injection channel. Automatic reviews start only for trusted
+authors, with Dependabot identified by its account ID because it has no standing
+association (aranlucas/lucas-kit#25 was `CONTRIBUTOR`). The merge gate itself
+does not repeat that check: after a trusted mention, its other conditions apply.
+
+One clean merge used to run the readiness check four times. GitHub reporting a
+`CLEAN` merge state now goes straight to the merge tool, whose check runs
+immediately before the pinned write and is the one that counts. The approval
+gate keeps its own check because a published approval can satisfy branch
+protection by itself.
 
 File fixes use `createOrUpdateFile`, one commit per call, and are checked by CI
 after committing. The tool commits to the default branch when `branch` is
