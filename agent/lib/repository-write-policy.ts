@@ -1,7 +1,7 @@
 import { createOctokit } from "@github-tools/sdk";
 import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
 import { z } from "zod";
-import { githubBotLogin, githubToken } from "@/github";
+import { githubBotLogin, sessionToken } from "@/github";
 import { currentPullRequest, samePullRequest } from "@/github-context";
 
 const invocation = z.object({
@@ -28,6 +28,7 @@ const headBranch = z.object({
     ref: z.string(),
     repo: z.object({ full_name: z.string() }).nullable(),
   }),
+  base: z.object({ repo: z.object({ default_branch: z.string() }) }),
 });
 
 const issueComment = z.object({
@@ -88,7 +89,7 @@ export async function approveFileWrite(ctx: ApprovalContext): Promise<ApprovalSt
     ctx.abortSignal.throwIfAborted();
     // SDK 1.18's getPullRequest omits the head repository; its public Octokit
     // client returns it, so fork heads can be told apart from same-repo branches.
-    const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }, "read"));
+    const octokit = createOctokit(await sessionToken(ctx, "read"));
 
     const { data } = await octokit.rest.pulls.get({
       owner: target.owner,
@@ -107,6 +108,12 @@ export async function approveFileWrite(ctx: ApprovalContext): Promise<ApprovalSt
 
     if (pr.head.repo?.full_name.toLowerCase() !== `${target.owner}/${target.repo}`.toLowerCase()) {
       return blocked("the PR head is in a fork or a deleted repository; post findings instead.");
+    }
+
+    // A release PR's head can be the default branch itself, where a fix would
+    // land without review.
+    if (pr.head.ref === pr.base.repo.default_branch) {
+      return blocked("the PR head is the default branch; post findings instead.");
     }
 
     if (pr.head.ref !== input.data.branch) {
@@ -136,7 +143,7 @@ export async function approveOwnCommentWrite(ctx: ApprovalContext): Promise<Appr
 
   try {
     ctx.abortSignal.throwIfAborted();
-    const octokit = createOctokit(await githubToken({ toolName: ctx.toolName, ...target }, "read"));
+    const octokit = createOctokit(await sessionToken(ctx, "read"));
 
     const [{ data }, botLogin] = await Promise.all([
       octokit.rest.issues.getComment({

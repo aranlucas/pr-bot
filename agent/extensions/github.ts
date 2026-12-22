@@ -30,6 +30,8 @@ export default githubExtension({
     "createPullRequest",
     "deleteBranch",
     "resolveReviewThread",
+    // Can close a PR or change its base branch, which no review step needs.
+    "updatePullRequest",
   ],
   requireApproval: false,
   overrides: {
@@ -37,7 +39,6 @@ export default githubExtension({
     addLabels: { approval: approvePullRequestWrite },
     removeLabel: { approval: approvePullRequestWrite },
     createLabel: { approval: approveRepositoryWrite },
-    updatePullRequest: { approval: approvePullRequestWrite },
     updatePullRequestComment: { approval: approveOwnCommentWrite },
     deletePullRequestComment: { approval: approveOwnCommentWrite },
     replyToReviewComment: { approval: approvePullRequestWrite },

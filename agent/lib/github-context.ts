@@ -36,6 +36,31 @@ export function currentPullRequest(ctx: SessionContext): PullRequestTarget | und
   return { owner, repo, pullNumber: parsed.data.attributes.pull_request_number };
 }
 
+/** The installation and repository GitHub signed into the webhook. */
+export interface SignedRepository {
+  installationId: number;
+  repositoryId: number;
+}
+
+const positiveId = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive());
+
+const signedInvocation = z.object({
+  authenticator: z.literal("github-webhook"),
+  attributes: z.object({ installation_id: positiveId, repository_id: positiveId }),
+});
+
+export function signedRepository(ctx: SessionContext): SignedRepository | undefined {
+  const parsed = signedInvocation.safeParse(ctx.session.auth.current);
+
+  if (!parsed.success) {
+    return;
+  }
+
+  const { installation_id, repository_id } = parsed.data.attributes;
+
+  return { installationId: installation_id, repositoryId: repository_id };
+}
+
 export function samePullRequest(a: PullRequestTarget, b: PullRequestTarget): boolean {
   return (
     a.owner.toLowerCase() === b.owner.toLowerCase() &&

@@ -1,7 +1,9 @@
 import { createAppAuth, type InstallationAuthOptions } from "@octokit/auth-app";
 import { createOctokit, GITHUB_WRITE_TOOLS, type GithubTokenCall } from "@github-tools/sdk";
+import type { SessionContext } from "eve/context";
 import { z } from "zod";
 import { env } from "@/env";
+import { signedRepository, type SignedRepository } from "@/github-context";
 
 const auth = createAppAuth({
   appId: env.GITHUB_APP_ID,
@@ -78,10 +80,37 @@ async function installationFor(owner: string, repo: string): Promise<number> {
 }
 
 /**
- * A token for only the repository a call targets. SDK calls get write permissions
- * for the SDK's write tools; direct callers pass `access`, and any other call reads.
+ * A token for only the signed webhook's repository. The webhook names its
+ * installation, so this needs no lookup, and a reinstalled App sends the new one.
  */
-export async function githubToken(call?: RepositoryCall, access?: TokenAccess): Promise<string> {
+export async function signedToken(
+  repository: SignedRepository | undefined,
+  access: TokenAccess,
+): Promise<string> {
+  if (!repository) {
+    throw new Error("A signed GitHub invocation is required.");
+  }
+
+  const { token } = await auth({
+    type: "installation",
+    installationId: repository.installationId,
+    repositoryIds: [repository.repositoryId],
+    permissions: permissions[access],
+  });
+
+  return token;
+}
+
+/** `signedToken` for the webhook that started the current turn. */
+export function sessionToken(ctx: SessionContext, access: TokenAccess): Promise<string> {
+  return signedToken(signedRepository(ctx), access);
+}
+
+/**
+ * A token for only the repository an extension call targets, with write
+ * permissions for the SDK's write tools alone.
+ */
+export async function githubToken(call?: RepositoryCall): Promise<string> {
   if (!call?.owner || !call.repo) {
     throw new Error(
       `${call?.toolName ?? "This call"} needs an owner and repo to pick an installation`,
@@ -89,7 +118,7 @@ export async function githubToken(call?: RepositoryCall, access?: TokenAccess): 
   }
 
   const installationId = await installationFor(call.owner, call.repo);
-  const level = access ?? (Object.hasOwn(GITHUB_WRITE_TOOLS, call.toolName) ? "write" : "read");
+  const level = Object.hasOwn(GITHUB_WRITE_TOOLS, call.toolName) ? "write" : "read";
 
   const { token } = await auth({
     type: "installation",

@@ -65,7 +65,8 @@ summary; findings without a reliable diff location go in the summary.
 You may commit a fix for a concrete finding that needs a small, localized edit
 to the PR's own changes. Leave the author's approach, style, optional changes,
 and CI, dependency, or bot policy files as they are. Post findings instead when
-the head is in a fork or the head commit is authored by this bot.
+the head is in a fork or is the default branch, or the head commit is authored by
+this bot.
 
 Confirm the head still equals the reviewed SHA. Read each file with
 `github__getFileContent` at the head branch, then write it with
@@ -93,10 +94,12 @@ open at the reviewed head, update the existing summary with “Review complete;
 GitHub auto-merge queued. GitHub will merge when required checks and approvals
 pass.” Then finish. A `ready` result permits `merge-reviewed-pull-request` with the current owner,
 repo, PR number, and `mergeMethod: "squash"`. That tool rechecks readiness and
-pins the merge to the recorded assessment SHA. A denied or failed direct merge
-requires refreshing and reassessing; never fall back to an unpinned merge. A `blocked` result means
-update the summary with “Review complete; manual merge required” and the
-returned reason, then finish. Failed CI,
+pins the merge to the recorded assessment SHA. An `unconfirmed` queue result means the
+request may have landed: refresh the PR and report what GitHub shows. A `blocked`
+queue result or a `denied` merge result means nothing was merged: update the summary with “Review
+complete; manual merge required” and the returned reason, then finish. A direct
+merge that errors has an unknown outcome: refresh the PR, and reassess before
+trying again. Never fall back to an unpinned merge. Failed CI,
 outstanding change requests, and incomplete evidence block both paths. Pending
 CI permits queueing only; it never permits an immediate merge. Queueing requires
 repository auto-merge and branch protection requiring approvals and dismissing
@@ -109,5 +112,5 @@ as checking merge readiness. CI completion does not start another turn: after a
 queued or blocked result, finish without polling, sleeping, or repeating the
 review to wait for checks.
 
-End the turn immediately after a direct merge attempt or confirmed merge. The
+End the turn immediately after a confirmed merge. The
 pre-merge review stays the final PR comment, so post nothing after merging.

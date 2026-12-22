@@ -1,10 +1,14 @@
 import { githubChannel, defaultGitHubAuth } from "eve/channels/github";
-import type { GitHubChannelEvents } from "eve/channels/github";
+import type {
+  GitHubChannelEvents,
+  GitHubInboundContext,
+  GitHubPullRequestEvent,
+} from "eve/channels/github";
 import { z } from "zod";
 import { createOctokit } from "@github-tools/sdk";
 import { executeGithubEveTool } from "@github-tools/sdk/eve-runtime";
 import { env } from "@/env";
-import { githubBotLogin, githubToken } from "@/github";
+import { githubBotLogin, signedToken } from "@/github";
 import { botName, pausedLabel } from "@/github-context";
 
 const automaticReview = z.object({
@@ -17,10 +21,52 @@ const automaticReview = z.object({
 const currentReviewCandidate = automaticReview.extend({ head: z.object({ sha: z.string() }) });
 
 // Only people with a standing relationship to the repository can start a turn.
-// The signed webhook comment carries the association, so this costs no API call.
-const trustedCommenter = z.object({
+// The signed webhook carries the association, so this costs no API call.
+const trustedAssociation = z.object({
   author_association: z.enum(["OWNER", "MEMBER", "COLLABORATOR"]),
 });
+
+const pullRequestOrigin = z.object({
+  user: z.object({ id: z.number(), login: z.string(), type: z.string() }),
+  head: z.object({ repo: z.object({ id: z.number() }) }),
+  base: z.object({ repo: z.object({ id: z.number() }) }),
+});
+
+function isDependabot(user: z.infer<typeof pullRequestOrigin>["user"]): boolean {
+  return user.id === 49699333 && user.login === "dependabot[bot]" && user.type === "Bot";
+}
+
+/**
+ * Whether an automatic review may start. Pushing to a branch in the repository
+ * takes write access, but a fork belongs to someone else, so its events count
+ * only when the trusted author caused them.
+ */
+function trustedPullRequest(pr: GitHubPullRequestEvent, senderId: number): boolean {
+  const origin = pullRequestOrigin.safeParse(pr.raw);
+
+  if (!origin.success) {
+    return false;
+  }
+
+  const { user, head, base } = origin.data;
+  const sameRepository = head.repo.id === base.repo.id;
+
+  // Dependabot has no association with the repositories it updates.
+  if (isDependabot(user)) {
+    return sameRepository;
+  }
+
+  return trustedAssociation.safeParse(pr.raw).success && (sameRepository || user.id === senderId);
+}
+
+function inboundToken({ github, repository }: GitHubInboundContext): Promise<string> {
+  const { installationId } = github;
+
+  return signedToken(
+    installationId === undefined ? undefined : { installationId, repositoryId: repository.id },
+    "read",
+  );
+}
 
 const reviewPage = z.array(
   z.object({
@@ -71,7 +117,7 @@ export default githubChannel({
       return null;
     }
 
-    if (!trustedCommenter.safeParse(comment.raw).success) {
+    if (!trustedAssociation.safeParse(comment.raw).success) {
       return null;
     }
 
@@ -85,7 +131,7 @@ export default githubChannel({
               repo: ctx.repository.name,
               pullNumber: ctx.conversation.pullRequestNumber,
             },
-            { token: githubToken },
+            { token: () => inboundToken(ctx) },
           ),
         );
       } catch {
@@ -97,6 +143,10 @@ export default githubChannel({
   },
   async onPullRequest(ctx, pr) {
     if (!["opened", "reopened", "ready_for_review", "synchronize"].includes(pr.action)) {
+      return null;
+    }
+
+    if (!trustedPullRequest(pr, ctx.sender.id)) {
       return null;
     }
 
@@ -126,13 +176,7 @@ export default githubChannel({
 
     // SDK 1.18's listPullRequestReviews omits commit_id. Its public Octokit
     // client preserves it and supplies pagination for this duplicate check.
-    const octokit = createOctokit(
-      await githubToken({
-        toolName: "listPullRequestReviews",
-        owner: ctx.repository.owner,
-        repo: ctx.repository.name,
-      }),
-    );
+    const octokit = createOctokit(await inboundToken(ctx));
 
     const botLogin = await githubBotLogin();
 

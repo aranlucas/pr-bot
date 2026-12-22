@@ -21,6 +21,8 @@ const ctx: ApprovalContext = {
           repository: "review-policy/app",
           conversation_kind: "pull_request",
           pull_request_number: "42",
+          installation_id: "199",
+          repository_id: "123",
         },
       },
     },
@@ -83,10 +85,6 @@ function fixture(
   vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
     const url = new URL(request instanceof Request ? request.url : request.toString());
     calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
-
-    if (url.pathname === "/repos/review-policy/app/installation") {
-      return Promise.resolve(Response.json({ id: 199 }));
-    }
 
     if (url.pathname === "/app/installations/199/access_tokens") {
       return Promise.resolve(

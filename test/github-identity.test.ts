@@ -89,28 +89,12 @@ const writePermissions = {
 };
 
 test.each([
-  { name: "an extension read", toolName: "getIssue", access: undefined, want: readPermissions },
-  {
-    name: "an extension write",
-    toolName: "addPullRequestComment",
-    access: undefined,
-    want: writePermissions,
-  },
-  {
-    name: "a direct caller that writes",
-    toolName: "merge-reviewed-pull-request",
-    access: "write" as const,
-    want: writePermissions,
-  },
-  {
-    name: "an unknown tool name",
-    toolName: "merge-reviewed-pull-request",
-    access: undefined,
-    want: readPermissions,
-  },
+  { name: "an extension read", toolName: "getIssue", want: readPermissions },
+  { name: "an extension write", toolName: "addPullRequestComment", want: writePermissions },
+  { name: "an unknown tool name", toolName: "merge-reviewed-pull-request", want: readPermissions },
 ])(
   "$name gets a token for the target repository alone, with only the permissions it needs",
-  async ({ toolName, access, want }) => {
+  async ({ toolName, want }) => {
     const { githubToken } = await import("../agent/lib/github.js");
     const bodies: unknown[] = [];
 
@@ -132,10 +116,38 @@ test.each([
       );
     });
 
-    assert.strictEqual(
-      await githubToken({ toolName, owner: "Acme", repo: "App" }, access),
-      "scoped-token",
-    );
+    assert.strictEqual(await githubToken({ toolName, owner: "Acme", repo: "App" }), "scoped-token");
     assert.deepEqual(bodies, [{ repositories: ["App"], permissions: want }]);
+  },
+);
+
+test.each([
+  { access: "read" as const, want: readPermissions },
+  { access: "write" as const, want: writePermissions },
+])(
+  "a signed $access token covers only the webhook's repository, without a lookup",
+  async ({ access, want }) => {
+    const { signedToken } = await import("../agent/lib/github.js");
+    const requests: unknown[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+      requests.push([pathname, JSON.parse(z.string().parse(init?.body))]);
+
+      return Promise.resolve(
+        Response.json({
+          token: "signed-token",
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        }),
+      );
+    });
+
+    assert.strictEqual(
+      await signedToken({ installationId: 99, repositoryId: 123 }, access),
+      "signed-token",
+    );
+    assert.deepEqual(requests, [
+      ["/app/installations/99/access_tokens", { repository_ids: [123], permissions: want }],
+    ]);
   },
 );

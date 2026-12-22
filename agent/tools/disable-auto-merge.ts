@@ -1,7 +1,7 @@
 import { createOctokit } from "@github-tools/sdk";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { githubToken } from "@/github";
+import { sessionToken } from "@/github";
 import { currentPullRequest } from "@/github-context";
 
 export default defineTool({
@@ -19,9 +19,7 @@ export default defineTool({
       // SDK 1.18 exposes neither auto-merge mutation; use its public client.
       ctx.abortSignal.throwIfAborted();
 
-      const octokit = createOctokit(
-        await githubToken({ toolName: ctx.toolName, ...target }, "write"),
-      );
+      const octokit = createOctokit(await sessionToken(ctx, "write"));
 
       const state = z
         .object({
