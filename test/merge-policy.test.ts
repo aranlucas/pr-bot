@@ -1,9 +1,7 @@
 import { assert, beforeEach, expect, test, vi } from "vitest";
-import type { github as GithubTools } from "@github-tools/eve-extension/tools";
 import type { ToolContext } from "eve/tools";
 import type { ApprovalContext } from "eve/tools/approval";
 import { z } from "zod";
-import type GithubMount from "../agent/extensions/github.js";
 import type {
   assessmentInput,
   mergeAssessment as MergeAssessment,
@@ -14,10 +12,7 @@ import type DisableAutoMerge from "../agent/tools/disable-auto-merge.js";
 import type PublishReview from "../agent/tools/publish-pull-request-review.js";
 import type MergeReviewedPullRequest from "../agent/tools/merge-reviewed-pull-request.js";
 import type { approveMerge as ApproveMerge } from "../agent/lib/merge-policy.js";
-
-let github: typeof GithubTools;
-
-let githubMount: typeof GithubMount;
+import { unusedToolContext } from "./fixtures.js";
 
 let mergeAssessment: typeof MergeAssessment;
 
@@ -70,10 +65,6 @@ function verb(path: string, init?: RequestInit): string {
   return query.trimStart().startsWith("query ") ? "QUERY" : method;
 }
 
-function unexpected(): never {
-  throw new Error("Unexpected fixture operation");
-}
-
 const ctx: ToolContext = {
   session: {
     id: "session",
@@ -94,13 +85,10 @@ const ctx: ToolContext = {
       },
     },
   },
-  getSandbox: unexpected,
-  getToken: unexpected,
-  requireAuth: unexpected,
+  ...unusedToolContext,
   abortSignal: new AbortController().signal,
   callId: "call",
   toolName: "record-merge-assessment",
-  messages: [],
 };
 
 let stored: ReturnType<typeof mergeAssessment.get>;
@@ -124,7 +112,12 @@ const fixtureData = z.object({
   finalPr: fixturePr,
   labels: z.array(z.string()),
   reviews: z.array(
-    z.object({ id: z.number(), state: z.string(), user: z.object({ login: z.string() }) }),
+    z.object({
+      id: z.number(),
+      state: z.string(),
+      body: z.string(),
+      user: z.object({ login: z.string() }),
+    }),
   ),
   checkRuns: z.array(
     z.object({
@@ -156,8 +149,6 @@ beforeEach(async () => {
     .default;
   publishReview = (await import("../agent/tools/publish-pull-request-review.js")).default;
   approveMerge = (await import("../agent/lib/merge-policy.js")).approveMerge;
-  github = (await import("@github-tools/eve-extension/tools")).github;
-  githubMount = (await import("../agent/extensions/github.js")).default;
   mergeAssessment = (await import("../agent/lib/merge-assessment.js")).mergeAssessment;
   recordAssessment = (await import("../agent/tools/record-merge-assessment.js")).default;
   enableAutoMerge = (await import("../agent/tools/enable-auto-merge.js")).default;
@@ -170,7 +161,7 @@ beforeEach(async () => {
   });
 });
 
-async function fixture() {
+function fixture() {
   const calls: string[] = [];
 
   const pr = {
@@ -407,19 +398,6 @@ async function fixture() {
     throw new Error(`Unexpected request: ${method} ${url}`);
   });
 
-  const resolve = github.events["step.started"];
-  assert.ok(resolve);
-
-  const tools = await resolve(undefined, {
-    model: null,
-    session: ctx.session,
-    channel: { kind: "github" },
-    messages: [],
-  });
-
-  assert.isUndefined(tools.mergePullRequest);
-  assert.ok(githubMount);
-
   return {
     data,
     calls,
@@ -463,7 +441,7 @@ async function fixture() {
     async merge(overrides: Partial<ApprovalContext> = {}) {
       // Keep the malformed tool-input cases at the shared policy's untyped boundary.
       if (overrides.toolInput !== undefined) {
-        return approveMerge({ ...ctx, approvedTools: new Set(), toolInput: input, ...overrides });
+        return approveMerge({ ...ctx, toolInput: input, ...overrides });
       }
 
       const result = await mergeReviewedPullRequest.execute(input, {
@@ -478,7 +456,7 @@ async function fixture() {
 }
 
 test("a recorded, complete review allows the reviewed-head squash merge after fresh GitHub checks", async () => {
-  const f = await fixture();
+  const f = fixture();
 
   const result = z
     .object({ status: z.string(), reasons: z.array(z.string()) })
@@ -525,7 +503,7 @@ test.each([
     reason: "missing_verification",
   },
 ] as const)("$reason prevents automatic merging", async ({ change, status, reason }) => {
-  const f = await fixture();
+  const f = fixture();
 
   const result = z
     .object({ status: z.string(), reasons: z.array(z.string()) })
@@ -548,7 +526,7 @@ test.each([
   "different strategy",
   "unsigned",
 ])("rejects an assessment from $0", async (condition) => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   assert.ok(stored);
 
@@ -617,7 +595,7 @@ test.each([
   { condition: "read failure", reason: "GitHub readiness could not be verified" },
   { condition: "changed during checks", reason: "changed during readiness checks" },
 ])("fresh evidence blocks merging: $condition", async ({ condition, reason }) => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
 
   if (condition === "head changed") {
@@ -653,6 +631,7 @@ test.each([
     f.data.reviews = Array.from({ length: 30 }, (_, id) => ({
       id,
       state: "COMMENTED",
+      body: "",
       user: { login: "reviewer" },
     }));
   }
@@ -713,7 +692,7 @@ test.each([
 test.each(["neutral", "skipped"])(
   "permits a %s check beside a passing one without treating an absent legacy status as pending CI",
   async (conclusion) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
     f.data.checkRuns.push({ id: 2, name: "optional", status: "completed", conclusion });
     f.data.checkTotal = 2;
@@ -723,7 +702,7 @@ test.each(["neutral", "skipped"])(
 );
 
 test("a passing commit status is CI evidence without check runs", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.data.checkRuns = [];
   f.data.checkTotal = 0;
@@ -737,7 +716,7 @@ test("a passing commit status is CI evidence without check runs", async () => {
 test.each(["no CI", "only neutral checks", "only skipped checks"])(
   "%s is not CI evidence for merging, approving, or queueing",
   async (condition) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
 
     if (condition === "no CI") {
@@ -760,7 +739,7 @@ test.each([
   { head: "a fork", repo: { full_name: "stranger/app" } },
   { head: "a deleted fork", repo: null },
 ])("a head in $head is never merged, approved, or queued", async ({ repo }) => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.data.pr.head.repo = repo;
   f.data.finalPr.head.repo = repo;
@@ -789,11 +768,11 @@ test("an unsigned invocation cannot record an assessment", async () => {
 });
 
 test("a later approval clears a change request; a comment alone does not", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.data.reviews = [
-    { id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" } },
-    { id: 2, state: "COMMENTED", user: { login: "reviewer" } },
+    { id: 1, state: "CHANGES_REQUESTED", body: "", user: { login: "reviewer" } },
+    { id: 2, state: "COMMENTED", body: "", user: { login: "reviewer" } },
   ];
 
   const blocked = z
@@ -802,12 +781,12 @@ test("a later approval clears a change request; a comment alone does not", async
 
   assert.include(blocked.reason, "review requests changes");
   assert.isEmpty(f.mergeBodies);
-  f.data.reviews.push({ id: 3, state: "APPROVED", user: { login: "reviewer" } });
+  f.data.reviews.push({ id: 3, state: "APPROVED", body: "", user: { login: "reviewer" } });
   assert.strictEqual(await f.merge(), "not-applicable");
 });
 
 test("a clean review approves and queues the assessed head while required checks are pending", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.data.checkRuns[0].status = "in_progress";
   f.data.checkRuns[0].conclusion = null;
@@ -832,7 +811,7 @@ test("a clean review approves and queues the assessed head while required checks
 test.each(["paused", "own commit", "failed CI", "head changed", "review only"])(
   "approval and queueing preserve the existing guard: %s",
   async (condition) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment, reviewOnly: condition === "review only" }, ctx);
 
     if (condition === "paused") {
@@ -867,7 +846,7 @@ test.each([
   "draft",
   "new head",
 ])("queueing fails closed when %s", async (condition) => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   const pr = f.queueState.repository.pullRequest;
 
@@ -900,7 +879,7 @@ test.each([
 });
 
 test("a queue request GitHub does not confirm is never reported as blocked", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.failQueue();
 
@@ -914,7 +893,7 @@ test.each([
   { change: "the base moves before the readiness check", moveOn: "QUERY /graphql" },
   { change: "protection is removed during the check", moveOn: "GET /repos/policy/app/pulls/42" },
 ])("queueing uses protection for the base it checked: $change", async ({ moveOn }) => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   const pr = f.queueState.repository.pullRequest;
   let moved = false;
@@ -941,7 +920,7 @@ test.each([
 });
 
 test("a ready approved head uses the reviewed-head merge path without enabling auto-merge", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.queueState.repository.pullRequest.mergeStateStatus = "CLEAN";
   assert.deepInclude(await f.queue(), { status: "ready" });
@@ -955,7 +934,7 @@ test("a ready approved head uses the reviewed-head merge path without enabling a
 test.each(["pending checks", "paused"])(
   "GitHub reporting a clean merge state cannot bypass the bot's own gate: %s",
   async (condition) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
     f.queueState.repository.pullRequest.mergeStateStatus = "CLEAN";
 
@@ -974,7 +953,7 @@ test.each(["pending checks", "paused"])(
 );
 
 test("queueing requires a published approval at the assessed head", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.queueState.repository.pullRequest.reviews.nodes[0].commit.oid = "older-head";
   assert.deepInclude(await f.queue(), { status: "blocked" });
@@ -982,7 +961,7 @@ test("queueing requires a published approval at the assessed head", async () => 
 });
 
 test("an approval cannot switch heads between its freshness and readiness checks", async () => {
-  const f = await fixture();
+  const f = fixture();
   const previous = "b".repeat(40);
   f.data.pr.head.sha = previous;
   await recordAssessment.execute({ ...assessment, headSha: previous }, ctx);
@@ -998,7 +977,7 @@ test("an approval cannot switch heads between its freshness and readiness checks
 test.each([true, false])(
   "an in-flight queue request cannot switch to a new head (reviewOnly=%s)",
   async (reviewOnly) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
 
     // Everything GitHub reports after the call begins is the new head, already
@@ -1019,7 +998,7 @@ test.each([true, false])(
 );
 
 test("a reassessment between the approval read and the readiness check cannot queue", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   const next = "b".repeat(40);
   const recorded = structuredClone(stored);
@@ -1045,7 +1024,7 @@ test("a reassessment between the approval read and the readiness check cannot qu
 test.each(["unavailable", "malformed"])(
   "an %s App identity blocks approval, merging, and queueing, then recovers safely",
   async (condition) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
     f.data.failPath = condition === "unavailable" ? "/app" : "";
     f.data.appSlug = condition === "malformed" ? "" : "patchling-pr";
@@ -1073,7 +1052,7 @@ test.each(["unavailable", "malformed"])(
 test.each([true, false])(
   "pausing cancels an existing queue idempotently (queued=%s)",
   async (queued) => {
-    const f = await fixture();
+    const f = fixture();
 
     if (!queued) {
       f.cancellation.autoMergeRequest = null;
@@ -1085,7 +1064,7 @@ test.each([true, false])(
 );
 
 test("failed cancellation cannot report success", async () => {
-  const f = await fixture();
+  const f = fixture();
   f.failQueue();
   assert.deepInclude(await f.cancel(), { status: "blocked" });
 });
@@ -1107,7 +1086,7 @@ test.each(["enable", "disable"])(
 );
 
 test("a queue request that GitHub merges immediately is reported as merged", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.completeQueueImmediately();
 
@@ -1118,7 +1097,7 @@ test("a queue request that GitHub merges immediately is reported as merged", asy
 });
 
 test("a push after the final readiness read prevents a merge without an unpinned retry", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.pushBeforeMerge();
 
@@ -1130,7 +1109,7 @@ test("a push after the final readiness read prevents a merge without an unpinned
 test.each([403, 500])(
   "a failed merge with HTTP %i does not leak its body or retry",
   async (status) => {
-    const f = await fixture();
+    const f = fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
     f.replyToMerge(Response.json({ message: "private repository response" }, { status }));
 
@@ -1142,7 +1121,7 @@ test.each([403, 500])(
 );
 
 test("a lost merge response does not retry an ambiguous write", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.replyToMerge(new Error("connection lost"));
   await expect(f.mergeResult()).rejects.toThrow("could not confirm");
@@ -1150,7 +1129,7 @@ test("a lost merge response does not retry an ambiguous write", async () => {
 });
 
 test("an invalid merge response cannot claim success", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.replyToMerge(Response.json({ sha: "merged", message: "Merged" }));
   await expect(f.mergeResult()).rejects.toThrow("could not confirm");
@@ -1158,7 +1137,7 @@ test("an invalid merge response cannot claim success", async () => {
 });
 
 test("GitHub's explicit merged-false response remains visible", async () => {
-  const f = await fixture();
+  const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   const reply = { merged: false, sha, message: "Not merged" };
   f.replyToMerge(Response.json(reply));

@@ -126,8 +126,8 @@ export default defineTool({
     "Check merge readiness after publishing a clean approval. Queue GitHub squash auto-merge while required approvals or checks are pending; requires repository auto-merge and branch protection that dismisses stale approvals. For queued results, update the existing summary to confirm GitHub owns the wait, then finish. A ready result permits trying merge-reviewed-pull-request, which runs the full readiness check. For blocked results, update the summary with the reason and finish. An unconfirmed result means GitHub may already have queued or merged the PR: refresh it before reporting anything. A merged result ends the turn immediately.",
   inputSchema: z.object({}),
   async execute(_input, ctx) {
-    // SDK 1.18 has no auto-merge tool; its public Octokit client covers the
-    // missing GraphQL operation without adding a second GitHub client library.
+    // SDK 1.25's enablePullRequestAutoMerge omits `expectedHeadOid`, so a push
+    // could queue an unreviewed head. Its public Octokit client covers the gap.
     const target = currentPullRequest(ctx);
 
     if (!target) {
@@ -193,7 +193,6 @@ export default defineTool({
       const decision = await approveMerge(
         {
           ...ctx,
-          approvedTools: new Set<string>(),
           toolInput: { ...target, mergeMethod: "squash" },
         },
         true,

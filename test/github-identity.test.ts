@@ -1,5 +1,13 @@
 import { assert, beforeEach, expect, test, vi } from "vitest";
+import { getCurrentAuth, type SessionAuthContext } from "eve/context";
+import type * as EveContext from "eve/context";
 import { z } from "zod";
+
+// oxlint-disable-next-line anti-slop/no-module-mocking -- eve sets the running session internally and exports no test helper; e2e/compiled-turn covers the real one.
+vi.mock("eve/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof EveContext>()),
+  getCurrentAuth: vi.fn(),
+}));
 
 beforeEach(() => {
   vi.resetModules();
@@ -42,36 +50,6 @@ test.each([
   assert.lengthOf(fetch.mock.calls, 2);
 });
 
-test("repository token selection follows a changed App installation in a warm process", async () => {
-  const { githubToken } = await import("../agent/lib/github.js");
-  let installationId = 99;
-  const tokenRequests: string[] = [];
-  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-    const url = new URL(input instanceof Request ? input.url : input.toString());
-
-    if (url.pathname === "/repos/Acme/App/installation") {
-      return Promise.resolve(Response.json({ id: installationId }));
-    }
-
-    tokenRequests.push(url.pathname);
-
-    return Promise.resolve(
-      Response.json({
-        token: `token-${installationId}`,
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-      }),
-    );
-  });
-  const call = { toolName: "getIssue", owner: "Acme", repo: "App" };
-  assert.strictEqual(await githubToken(call), "token-99");
-  installationId = 100;
-  assert.strictEqual(await githubToken(call), "token-100");
-  assert.deepEqual(tokenRequests, [
-    "/app/installations/99/access_tokens",
-    "/app/installations/100/access_tokens",
-  ]);
-});
-
 const readPermissions = {
   metadata: "read",
   contents: "read",
@@ -88,38 +66,71 @@ const writePermissions = {
   pull_requests: "write",
 };
 
+function signedAuth(installationId: string, repositoryId: string): SessionAuthContext {
+  return {
+    authenticator: "github-webhook",
+    principalId: "github:10",
+    principalType: "user",
+    attributes: { installation_id: installationId, repository_id: repositoryId },
+  };
+}
+
+function tokenRequests() {
+  const requests: unknown[] = [];
+
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+    requests.push([pathname, JSON.parse(z.string().parse(init?.body))]);
+
+    return Promise.resolve(
+      Response.json({
+        token: "scoped-token",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+    );
+  });
+
+  return requests;
+}
+
 test.each([
-  { name: "an extension read", toolName: "getIssue", want: readPermissions },
-  { name: "an extension write", toolName: "addPullRequestComment", want: writePermissions },
-  { name: "an unknown tool name", toolName: "merge-reviewed-pull-request", want: readPermissions },
+  { name: "a read", call: { toolName: "getIssue" as const }, want: readPermissions },
+  { name: "a write", call: { toolName: "addLabels" as const }, want: writePermissions },
+  { name: "a call without a name", call: undefined, want: readPermissions },
 ])(
-  "$name gets a token for the target repository alone, with only the permissions it needs",
-  async ({ toolName, want }) => {
+  "$name by the extension gets a token for the signed repository alone",
+  async ({ call, want }) => {
     const { githubToken } = await import("../agent/lib/github.js");
-    const bodies: unknown[] = [];
+    const requests = tokenRequests();
 
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
+    vi.mocked(getCurrentAuth).mockReturnValue(signedAuth("99", "123"));
+    assert.strictEqual(await githubToken(call), "scoped-token");
+    // A reinstalled App signs a new installation, which a warm process must follow.
+    vi.mocked(getCurrentAuth).mockReturnValue(signedAuth("100", "123"));
+    await githubToken(call);
 
-      if (url.pathname === "/repos/Acme/App/installation") {
-        return Promise.resolve(Response.json({ id: 99 }));
-      }
-
-      assert.strictEqual(url.pathname, "/app/installations/99/access_tokens");
-      bodies.push(JSON.parse(z.string().parse(init?.body)));
-
-      return Promise.resolve(
-        Response.json({
-          token: "scoped-token",
-          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-        }),
-      );
-    });
-
-    assert.strictEqual(await githubToken({ toolName, owner: "Acme", repo: "App" }), "scoped-token");
-    assert.deepEqual(bodies, [{ repositories: ["App"], permissions: want }]);
+    assert.deepEqual(requests, [
+      ["/app/installations/99/access_tokens", { repository_ids: [123], permissions: want }],
+      ["/app/installations/100/access_tokens", { repository_ids: [123], permissions: want }],
+    ]);
   },
 );
+
+test.each([
+  { name: "no running session", auth: undefined },
+  { name: "an anonymous session", auth: null },
+  {
+    name: "a session no GitHub webhook signed",
+    auth: { ...signedAuth("99", "123"), authenticator: "http-basic" },
+  },
+])("an extension call gets no token with $name", async ({ auth }) => {
+  const { githubToken } = await import("../agent/lib/github.js");
+  const requests = tokenRequests();
+  vi.mocked(getCurrentAuth).mockReturnValue(auth);
+
+  await expect(githubToken({ toolName: "getIssue" })).rejects.toThrow("signed GitHub invocation");
+  assert.deepEqual(requests, []);
+});
 
 test.each([
   { access: "read" as const, want: readPermissions },
@@ -128,23 +139,11 @@ test.each([
   "a signed $access token covers only the webhook's repository, without a lookup",
   async ({ access, want }) => {
     const { signedToken } = await import("../agent/lib/github.js");
-    const requests: unknown[] = [];
-
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
-      requests.push([pathname, JSON.parse(z.string().parse(init?.body))]);
-
-      return Promise.resolve(
-        Response.json({
-          token: "signed-token",
-          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-        }),
-      );
-    });
+    const requests = tokenRequests();
 
     assert.strictEqual(
       await signedToken({ installationId: 99, repositoryId: 123 }, access),
-      "signed-token",
+      "scoped-token",
     );
     assert.deepEqual(requests, [
       ["/app/installations/99/access_tokens", { repository_ids: [123], permissions: want }],

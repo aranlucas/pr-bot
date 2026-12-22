@@ -19,16 +19,16 @@
     "test:e2e": "e2e run"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "^3.0.109",
+    "@ai-sdk/openai-compatible": "^3.0.110",
     "@aranlucas/kit-skills": "1.0.16",
     "@github-tools/eve-extension": "^0.16.0",
     "@github-tools/sdk": "^1.25.0",
     "@octokit/auth-app": "^8.3.1",
-    "@sentry/node": "^11.28.0",
+    "@sentry/node": "^11.29.0",
     "@t3-oss/env-core": "^0.13.11",
-    "@vercel/connect": "^3.0.5",
-    "ai": "^7.1.15",
-    "eve": "^1.21.0",
+    "@vercel/connect": "^3.0.6",
+    "ai": "^7.1.16",
+    "eve": "^1.24.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -37,7 +37,7 @@
     "@types/node": "^26.6.12",
     "e2e": "0.26.1",
     "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
+    "lint-staged": "^17.7.1",
     "octokit": "5.0.7",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",

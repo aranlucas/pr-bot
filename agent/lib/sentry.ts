@@ -6,9 +6,65 @@ import {
   makeNodeTransport,
   type ErrorEvent,
 } from "@sentry/node";
-import type { ProviderSetupContext } from "eve/instrumentation";
+import { githubToolsErrors } from "@github-tools/sdk/eve-runtime";
+import type { InstrumentationSetupContext } from "eve/instrumentation";
 import { z } from "zod";
 import { env } from "@/env";
+
+// A tool can fail with any text, and eve reads a code out of it, so report only
+// codes GitHub Tools and eve define.
+const knownErrorCodes = [
+  ...Object.keys(githubToolsErrors).map((code) => `github_tools.${code}`),
+  "ACTION_RESULT_FAILED",
+  "CALL_FAILED",
+  "COMPACTION_FAILED",
+  "DELIVERY_FAILED",
+  "HARNESS_FAILED",
+  "HARNESS_LOOP_LIMIT",
+  "HOOK_FAILED",
+  "INTERRUPTED",
+  "INVALID_TOOL_INPUT",
+  "MODEL_AUTHORIZATION_FAILED",
+  "MODEL_CALL_FAILED",
+  "MODEL_CREATE_FAILED",
+  "MODEL_CREDENTIAL_FAILED",
+  "MODEL_SELECTION_FAILED",
+  "OUTPUT_SCHEMA_NOT_FULFILLED",
+  "REACTION_FAILED",
+  "SCHEDULE_FAILED",
+  "SESSION_FAILED",
+  "SESSION_USAGE_LIMIT_REACHED",
+  "STEP_INTERRUPTED",
+  "SUBAGENT_EXECUTION_FAILED",
+  "TASK_FAILED",
+  "TOOL_ERROR",
+  "TOOL_EXECUTION_DENIED",
+  "TOOL_FAILED",
+  "TURN_DEADLINE_EXCEEDED",
+  "TURN_FAILED",
+  "TURN_STEP_LIMIT",
+  "UNAVAILABLE",
+  "WORKFLOW_EXECUTION_FAILED",
+  "WORKFLOW_STREAM_WRITE_FAILED",
+  "session_stranded",
+  // Names eve keeps for a failed model call when error content is withheld.
+  "AI_APICallError",
+  "AI_LoadAPIKeyError",
+  "AI_RetryError",
+  "ContentFilteredModelResponseError",
+  "EmptyModelResponseError",
+  "GatewayAuthenticationError",
+  "GatewayInternalServerError",
+  "GatewayInvalidRequestError",
+  "GatewayModelNotFoundError",
+  "GatewayRateLimitError",
+  "GatewayTimeoutError",
+  "ModelCredentialFailure",
+  "ModelStreamStalledError",
+];
+
+/** The code when it is one GitHub Tools or eve defines, else `UNKNOWN`. */
+export const reportableErrorCode = z.enum(knownErrorCodes).optional().catch("UNKNOWN");
 
 const failure = z.object({
   source: z.literal("pr-bot.runtime"),
@@ -16,9 +72,8 @@ const failure = z.object({
   operationId: z.string().min(1),
   sessionId: z.string().min(1),
   turnId: z.string().optional(),
-  terminal: z.boolean().optional(),
-  stepIndex: z.number().optional(),
-  attemptIndex: z.number().optional(),
+  runId: z.string().optional(),
+  attempt: z.number().optional(),
   durationMs: z.number().optional(),
   tool: z.string().optional(),
   callId: z.string().optional(),
@@ -27,10 +82,9 @@ const failure = z.object({
   channel: z.string().optional(),
   deliveryId: z.string().optional(),
   requestId: z.string().optional(),
-  errorCode: z.string().optional(),
+  errorCode: reportableErrorCode,
   outcome: z.string().optional(),
   finishReason: z.string().optional(),
-  resultType: z.string().optional(),
   responseModelId: z.string().optional(),
   responseId: z.string().optional(),
 });
@@ -39,7 +93,7 @@ type Failure = z.infer<typeof failure>;
 
 export type FailureMetadata = Omit<z.input<typeof failure>, "source"> & { source: string };
 
-const errorEvents = new Set(["session.failed", "turn.failed"]);
+const errorEvents = new Set(["session.ended", "turn.settled"]);
 
 let client: NodeClient | undefined;
 
@@ -52,7 +106,7 @@ function ignored(record: Failure): boolean {
 }
 
 function failureKind(record: Failure) {
-  if (record.event === "tool.call.failed" && record.errorCode === "TOOL_EXECUTION_DENIED") {
+  if (record.event === "call.settled" && record.errorCode === "TOOL_EXECUTION_DENIED") {
     return "policy_denial";
   }
 
@@ -60,7 +114,7 @@ function failureKind(record: Failure) {
     return "terminal_failure";
   }
 
-  if (record.event.startsWith("model.") || record.event.startsWith("step.attempt.")) {
+  if (record.event.startsWith("model.")) {
     return "attempt_failure";
   }
 
@@ -80,7 +134,7 @@ function levelOf(record: Failure): "error" | "warning" | "info" {
 // reach Sentry.
 function describe(record: Failure) {
   return {
-    message: `PR Bot ${record.event}`,
+    message: `PR Bot failure: ${record.event}`,
     fingerprint: ["pr-bot", record.event, record.tool ?? "none", record.errorCode ?? "unknown"],
     tags: {
       lifecycle: record.event,
@@ -140,7 +194,9 @@ function metadataOnly(event: ErrorEvent): ErrorEvent | null {
   };
 }
 
-export function setupSentry({ environment }: Pick<ProviderSetupContext, "environment">): void {
+export function setupSentry({
+  environment,
+}: Pick<InstrumentationSetupContext, "environment">): void {
   if (!env.SENTRY_DSN) {
     return;
   }

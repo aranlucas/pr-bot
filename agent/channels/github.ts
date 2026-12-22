@@ -77,16 +77,20 @@ const reviewPage = z.array(
   }),
 );
 
+const replyText = z.object({
+  kind: z.literal("text"),
+  phase: z.literal("reply"),
+  value: z.string().min(1),
+});
+
 export const githubEvents: GitHubChannelEvents = {
-  async "message.completed"(event, channel) {
+  async "content.completed"({ data }, { channel }) {
     // PR comments are published explicitly through the GitHub extension.
     // A final response can explain a silent exit or repeat a posted review.
-    if (
-      channel.conversation.kind === "issue" &&
-      event.finishReason !== "tool-calls" &&
-      event.message
-    ) {
-      await channel.thread.post(event.message);
+    const reply = replyText.safeParse(data);
+
+    if (channel.conversation.kind === "issue" && reply.success) {
+      await channel.thread.post(reply.data.value);
     }
   },
 };
@@ -94,7 +98,7 @@ export const githubEvents: GitHubChannelEvents = {
 if (env.SANDBOX_ENABLED !== true) {
   // Replacing this event skips Eve's automatic repository checkout.
   Object.assign(githubEvents, {
-    async "turn.started"(_event, channel) {
+    async "turn.started"(_event, { channel }) {
       try {
         await channel.thread.react("eyes");
       } catch {
@@ -174,7 +178,7 @@ export default githubChannel({
       return null;
     }
 
-    // SDK 1.18's listPullRequestReviews omits commit_id. Its public Octokit
+    // SDK 1.25's listPullRequestReviews omits commit_id. Its public Octokit
     // client preserves it and supplies pagination for this duplicate check.
     const octokit = createOctokit(await inboundToken(ctx));
 

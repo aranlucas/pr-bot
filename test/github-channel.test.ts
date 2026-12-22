@@ -1,12 +1,13 @@
 import { createHmac } from "node:crypto";
 import { assert, beforeEach, describe, test, vi } from "vitest";
-import type { ChannelSendOptions, RouteHandlerArgs, Session } from "eve/channels";
+import type { ChannelSendOptions, RouteHandlerArgs } from "eve/channels";
 import type {
   GitHubChannelState,
   GitHubConversationKind,
   GitHubEventContext,
 } from "eve/channels/github";
 import initialChannel, { githubEvents } from "../agent/channels/github.js";
+import { eventPosition, receipt, unexpected } from "./fixtures.js";
 
 let channel = initialChannel;
 
@@ -97,10 +98,6 @@ function automaticEvent(changes: AuthorChanges = {}, sender = envelope.sender) {
   });
 }
 
-function unexpected(): never {
-  throw new Error("Unexpected fixture operation");
-}
-
 test.each([
   {
     kind: "pull_request",
@@ -152,13 +149,17 @@ test.each([
       },
     };
 
-    const completed = githubEvents["message.completed"];
+    const completed = githubEvents["content.completed"];
     assert.isDefined(completed);
 
     await completed(
-      { finishReason: "stop", message, sequence: 1, stepIndex: 1, turnId: "turn" },
-      context,
       {
+        type: "content.completed",
+        data: { partId: "part", kind: "text", phase: "reply", value: message },
+      },
+      {
+        ...eventPosition,
+        channel: context,
         session: {
           id: "session",
           auth: { current: null, initiator: null },
@@ -176,31 +177,20 @@ function fixture() {
   const deliveries: Delivery[] = [];
   const pending: Promise<unknown>[] = [];
 
-  const session: Session = {
-    id: "session",
-    send: unexpected,
-    respond: unexpected,
-    cancel: unexpected,
-    compact: unexpected,
-    clear: unexpected,
-    reset: unexpected,
-    getEventStream: unexpected,
-    getStreamTailIndex: unexpected,
-  };
-
   const args: RouteHandlerArgs<GitHubChannelState> = {
     from: (address) => ({
       create: unexpected,
       send: (_message, options) => {
         deliveries.push({ address, options });
 
-        return Promise.resolve(session);
+        return Promise.resolve(receipt);
       },
       respond: unexpected,
       cancel: unexpected,
       compact: unexpected,
       clear: unexpected,
       reset: unexpected,
+      end: unexpected,
     }),
     resolveSession: unexpected,
     attachSession: unexpected,
@@ -214,6 +204,7 @@ function fixture() {
     listSkillFiles: unexpected,
     readSkill: unexpected,
     invokeTool: unexpected,
+    experimental: { subscriptions: { emit: unexpected } },
   };
 
   const route =
@@ -525,7 +516,7 @@ describe("native GitHub webhook integration", () => {
       assert.strictEqual(f.deliveries[0].address, "repo:123:pull:7");
       assert.strictEqual(f.deliveries[0].options.auth?.authenticator, "github-webhook");
       assert.strictEqual(f.deliveries[0].options.auth?.attributes?.installation_id, "99");
-      assert.strictEqual(f.deliveries[0].options.state.installationId, 99);
+      assert.strictEqual(f.deliveries[0].options.state?.installationId, 99);
       assert.ok(
         f.deliveries[0].options.context?.some((entry) =>
           entry.includes(`Automatic review: ${action}, event head head`),

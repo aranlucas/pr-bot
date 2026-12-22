@@ -23,7 +23,6 @@ export default defineTool({
     const decision = await approveMerge({
       ...ctx,
       toolInput: input,
-      approvedTools: new Set<string>(),
     });
 
     if (decision.type === "denied") {
@@ -31,7 +30,7 @@ export default defineTool({
     }
 
     try {
-      // SDK 1.18's merge tool omits `sha`, and its extension cannot override execution.
+      // SDK 1.25's merge tool omits `sha`, and its extension cannot override execution.
       // Its public Octokit client supplies the missing atomic precondition.
       const octokit = createOctokit(await sessionToken(ctx, "write"));
 

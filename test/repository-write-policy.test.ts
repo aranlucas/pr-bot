@@ -1,7 +1,7 @@
 import { assert, describe, test, vi } from "vitest";
 import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
-import { github } from "@github-tools/eve-extension/tools";
 import githubMount from "../agent/extensions/github.js";
+import { mountedTools, unexpected } from "./fixtures.js";
 
 const commentWrites = ["updatePullRequestComment", "deletePullRequestComment"] as const;
 
@@ -41,10 +41,6 @@ interface Signed {
 
 const signedPr: Signed = { repository: "Acme/App", kind: "pull_request", number: 7 };
 
-function unexpected(): never {
-  throw new Error("Unexpected fixture operation");
-}
-
 async function approve(
   tool: Write,
   signed: Signed | null,
@@ -77,23 +73,13 @@ async function approve(
       },
     },
     toolInput,
-    approvedTools: new Set<string>(),
     getSandbox: unexpected,
     abortSignal: new AbortController().signal,
     callId: "call",
     toolName: `github__${tool}`,
   };
 
-  const resolve = github.events["step.started"];
-  assert.ok(resolve);
-
-  const tools = await resolve(undefined, {
-    model: null,
-    session: ctx.session,
-    channel: { kind: "github" },
-    messages: [],
-  });
-
+  const tools = await mountedTools(ctx.session);
   const approval = tools[tool].approval;
   assert.ok(approval);
   const policy = "request" in approval ? approval.request : approval;

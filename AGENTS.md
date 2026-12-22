@@ -23,11 +23,11 @@ Before hand-writing general-purpose code, use a well-maintained library: activel
 - Runtime and environment validation → `zod` and `@t3-oss/env-core`.
 
 Prefer the GitHub Tools extension over authoring tools. To give the agent a new
-GitHub capability, enable it in `agent/extensions/github.ts` with a `preset`,
-`include`, or `exclude` before writing anything custom. Check the presets and
-tool names in the installed `@github-tools/sdk` (shipped with
-`@github-tools/eve-extension`). Use `exclude` to narrow a preset that brings in
-tools the bot must not have.
+GitHub capability, add the tool to `include` in `agent/extensions/github.ts`
+before writing anything custom, and give every write an approval policy there.
+Check the tool names in the installed `@github-tools/sdk` (shipped with
+`@github-tools/eve-extension`). Don't switch to a `preset`: presets gain tools in
+minor releases, including writes the bot must not have.
 
 Write a custom tool, sandbox command, or GitHub wrapper only when no extension
 tool can do the job, and state that missing capability in the PR.

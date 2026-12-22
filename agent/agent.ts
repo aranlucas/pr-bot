@@ -9,5 +9,5 @@ export default defineAgent({
   // Matches FreeLLMAPI's 128k "min context window" routing floor, so every
   // model the `auto` route can pick holds a full window before compaction.
   modelContextWindowTokens: 131_072,
-  compaction: { thresholdPercent: 0.75 },
+  compaction: { threshold: 0.75 },
 });

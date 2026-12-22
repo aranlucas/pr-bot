@@ -87,7 +87,7 @@ export async function approveFileWrite(ctx: ApprovalContext): Promise<ApprovalSt
 
   try {
     ctx.abortSignal.throwIfAborted();
-    // SDK 1.18's getPullRequest omits the head repository; its public Octokit
+    // SDK 1.25's getPullRequest omits the head repository; its public Octokit
     // client returns it, so fork heads can be told apart from same-repo branches.
     const octokit = createOctokit(await sessionToken(ctx, "read"));
 

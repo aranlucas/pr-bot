@@ -144,6 +144,7 @@ export const modelDiagnostics: LanguageModelMiddleware = {
             break;
           case "custom":
           case "file":
+          case "ping":
           case "raw":
           case "reasoning-end":
           case "reasoning-file":
