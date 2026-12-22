@@ -2,7 +2,7 @@ import { createOctokit } from "@github-tools/sdk";
 import { executeGithubEveTool } from "@github-tools/sdk/eve-runtime";
 import type { ApprovalContext } from "eve/tools/approval";
 import { z } from "zod";
-import { githubBotLogin, githubToken } from "@/github";
+import { githubBotLogin, sessionToken } from "@/github";
 import { currentPullRequest, pausedLabel, samePullRequest } from "@/github-context";
 import { currentMergeAssessment } from "@/merge-assessment";
 
@@ -68,7 +68,7 @@ interface DeniedMerge {
   reason: string;
 }
 
-type MergeDecision = { type: "allowed"; headSha: string } | DeniedMerge;
+type MergeDecision = { type: "allowed"; headSha: string; base: string } | DeniedMerge;
 
 function denied(reason: string): DeniedMerge {
   return { type: "denied", reason: `Merge blocked: ${reason}` };
@@ -93,7 +93,7 @@ export async function approveMerge(
 
   try {
     ctx.abortSignal.throwIfAborted();
-    const options = { token: githubToken };
+    const options = { token: () => sessionToken(ctx, "read") };
 
     const [fresh, labels] = await Promise.all([
       executeGithubEveTool(
@@ -210,9 +210,7 @@ export async function approveMerge(
 
     // SDK 1.18's getPullRequest omits the head repository; its public Octokit
     // client returns it, so this freshness read also tells fork heads apart.
-    const { data } = await createOctokit(
-      await githubToken({ toolName: ctx.toolName, ...target }, "read"),
-    ).rest.pulls.get({
+    const { data } = await createOctokit(await sessionToken(ctx, "read")).rest.pulls.get({
       owner: target.owner,
       repo: target.repo,
       pull_number: target.pullNumber,
@@ -241,8 +239,8 @@ export async function approveMerge(
     }
 
     // A concurrent reassessment can replace session state during these reads.
-    // Carry the checked head through to the write.
-    return { type: "allowed", headSha: pr.headSha };
+    // Carry the checked head and base through to the write.
+    return { type: "allowed", headSha: pr.headSha, base: pr.base };
   } catch {
     return denied("current GitHub readiness could not be verified; leave merging to a human.");
   }

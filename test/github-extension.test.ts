@@ -125,6 +125,7 @@ test("the mounted extension publishes replies and pause controls through the Git
   assert.ok(tools.removeLabel);
   assert.isUndefined(tools.deleteBranch);
   assert.isUndefined(tools.resolveReviewThread);
+  assert.isUndefined(tools.updatePullRequest);
 
   const input = { owner: "acme", repo: "app", pullNumber: 42 };
 

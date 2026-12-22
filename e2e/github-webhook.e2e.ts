@@ -26,19 +26,21 @@ function unexpected(): never {
   throw new Error("Unexpected fixture operation");
 }
 
-test("signed PR webhook suppresses replays after a review or a head change", async () => {
+test("signed PR webhook requires a trusted author and suppresses replays", async () => {
   const deliveries: Delivery[] = [];
   const pending: Promise<unknown>[] = [];
   let reviewed = false;
 
   const pr = {
     number: 7,
+    author_association: "OWNER",
+    user: { id: 10, login: "author", type: "User" },
     state: "open",
     merged: false,
     draft: false,
     labels: [],
-    head: { sha: "head" },
-    base: { sha: "base" },
+    head: { sha: "head", repo: { id: 123 } },
+    base: { sha: "base", repo: { id: 123 } },
   };
 
   const files = [
@@ -136,15 +138,22 @@ test("signed PR webhook suppresses replays after a review or a head change", asy
   const route =
     channel.routes.find((candidate) => candidate.transport !== "websocket") ?? unexpected();
 
-  const body = JSON.stringify({
+  const event = {
     action: "synchronize",
     pull_request: pr,
     repository: { id: 123, full_name: "Acme/App", name: "App", owner: { login: "Acme" } },
     installation: { id: 99 },
     sender: { id: 10, login: "author", type: "User" },
+  };
+
+  const trustedBody = JSON.stringify(event);
+
+  const strangerBody = JSON.stringify({
+    ...event,
+    pull_request: { ...pr, author_association: "NONE" },
   });
 
-  async function dispatch(secret: string) {
+  async function dispatch(secret: string, body = trustedBody) {
     const response = await route.handler(
       new Request("https://fixture.test/eve/v1/github", {
         method: "POST",
@@ -166,6 +175,8 @@ test("signed PR webhook suppresses replays after a review or a head change", asy
 
   try {
     expect((await dispatch("forged")).status).toBe(401);
+    expect(deliveries).toHaveLength(0);
+    expect((await dispatch("fixture-secret", strangerBody)).status).toBe(200);
     expect(deliveries).toHaveLength(0);
     expect((await dispatch("fixture-secret")).status).toBe(200);
     expect(deliveries).toHaveLength(1);

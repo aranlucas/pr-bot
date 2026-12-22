@@ -1,7 +1,7 @@
 import { createOctokit } from "@github-tools/sdk";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { githubToken } from "@/github";
+import { sessionToken } from "@/github";
 import { approveMerge } from "@/merge-policy";
 
 const mergeResponse = z.object({
@@ -12,7 +12,7 @@ const mergeResponse = z.object({
 
 export default defineTool({
   description:
-    "Squash merge the current PR after fresh readiness checks, atomically requiring its head to match the eligible assessment recorded this turn. A denied or failed attempt requires refreshing and reassessing; never fall back to an unpinned merge.",
+    "Squash merge the current PR after fresh readiness checks, atomically requiring its head to match the eligible assessment recorded this turn. A denied result means nothing was merged: update the summary with its reason and finish. An error leaves the outcome unknown: refresh the PR before anything else. Never fall back to an unpinned merge.",
   inputSchema: z.object({
     owner: z.string().min(1),
     repo: z.string().min(1),
@@ -33,9 +33,7 @@ export default defineTool({
     try {
       // SDK 1.18's merge tool omits `sha`, and its extension cannot override execution.
       // Its public Octokit client supplies the missing atomic precondition.
-      const octokit = createOctokit(
-        await githubToken({ toolName: ctx.toolName, ...input }, "write"),
-      );
+      const octokit = createOctokit(await sessionToken(ctx, "write"));
 
       ctx.abortSignal.throwIfAborted();
 

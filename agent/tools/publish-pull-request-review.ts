@@ -1,7 +1,7 @@
 import { createOctokit } from "@github-tools/sdk";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { githubToken } from "@/github";
+import { sessionToken } from "@/github";
 import { approveReview, reviewTarget } from "@/review-policy";
 
 const reviewResponse = z.object({
@@ -43,9 +43,7 @@ export default defineTool({
       // bind this write to the checked head even if a push wins the race.
       const { owner, repo, pullNumber, event, body, comments } = input;
 
-      const octokit = createOctokit(
-        await githubToken({ toolName: ctx.toolName, owner, repo }, "write"),
-      );
+      const octokit = createOctokit(await sessionToken(ctx, "write"));
 
       ctx.abortSignal.throwIfAborted();
 

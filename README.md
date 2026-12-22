@@ -69,11 +69,17 @@ Shared helpers live in `agent/lib/`, imported as
   invocation alias, independent of the App's actual account slug. Only the
   repository owner, organization members, and collaborators can start a turn
   this way. The signed webhook's `author_association` decides, and other
-  mentions are ignored without a reply. GitHub can report a private
-  organization membership as `CONTRIBUTOR`; make the membership public or add
-  the person as a collaborator.
+  mentions are ignored without a reply.
 - An open, non-draft PR opened, reopened, marked ready, or updated with commits
-  (`opened`, `reopened`, `ready_for_review`, `synchronize`).
+  (`opened`, `reopened`, `ready_for_review`, `synchronize`), when its author is
+  the repository owner, an organization member, or a collaborator. A PR from a
+  fork also needs its author to have caused the event. Dependabot counts for its
+  own branches in the repository. For any other PR, a trusted person can mention
+  the bot to request a review.
+
+GitHub can report a private organization membership as `CONTRIBUTOR`, which
+neither path trusts; make the membership public or add the person as a
+collaborator.
 
 Automatic events skip `pr-bot:paused`, stale heads, and heads with a submitted
 approval, comment review, or change request from this App. Pending and dismissed
@@ -118,8 +124,8 @@ Direct squash merges require an eligible assessment of the current head,
 complete readiness evidence, at least one completed successful check run or
 commit status, a head branch in the same repository, and no bot-authored
 commits. The request pins the reviewed SHA, so a later push makes GitHub reject
-it. Failed or ambiguous writes require fresh state and reassessment before
-retrying. The bot cannot create branches or PRs, and a human must review and
+it. Failed or ambiguous writes, queueing included, require fresh state before the
+bot reports an outcome and reassessment before retrying. The bot cannot create branches or PRs, and a human must review and
 merge PRs containing its commits.
 
 Pending CI permits a clean approval and GitHub auto-merge queueing when other
@@ -134,7 +140,9 @@ Queueing requires:
   recognized by this gate.
 - The App excluded from bypass lists.
 
-GitHub owns the wait after queueing. New commits require fresh approval, which
+The bot reads these settings again right before queueing and requires the base
+branch it checked, because GitHub's request pins only the head. GitHub owns the
+wait after queueing. New commits require fresh approval, which
 may come from a human; queueing does not rerun the bot's semantic assessment at
 merge time. A blocked result names the reason and leaves merging to a human.
 The bot does not poll for CI. Repository permissions and branch protection
@@ -165,10 +173,15 @@ low reasoning, but the router and provider must forward and honor it. The
 [reliability notes](docs/reliability-research.md#model-routing-and-invocation-budget)
 record an observed forwarding gap and the validation needed before tuning.
 
-Installation tokens are selected per target repository and cover only that
-repository. Reads get read-only permissions. Only the extension's write tools
-and the bot's merge, review, and auto-merge writes get write permissions, within
-the App's grant. Extension reads can still name another repository the App is
+Every installation token the bot mints covers one repository. Its own checks and
+writes use the installation and repository IDs from the signed webhook, so they
+need no lookup and cannot reach another repository; extension calls look up the
+installation of the repository they name. Reads get read-only permissions. Only
+the extension's write tools and the bot's merge, review, and auto-merge tools,
+including the GraphQL state they read first, get write permissions, within the
+App's grant. Eve's GitHub channel mints its own token for reactions, issue
+replies, PR context, and the first freshness read; that one covers the whole
+installation. Extension reads can still name another repository the App is
 installed on: extension 0.9 applies approval overrides only to write tools, and
 its token callback receives no session to check against. Unscoped GitHub calls
 without `owner` and `repo` fail. Account checks use authenticated `GET /app`, not
@@ -294,5 +307,5 @@ available. Label, PR, summary, reply, and reviewer writes must also name the
 signed PR. Comment edits and deletions may only touch the bot's own comments on
 that PR, read fresh from GitHub. File fixes may only commit to its head branch
 when that branch is in the same repository, never to the default branch or a
-fork. Repository installation discovery is refreshed for token selection,
-while Octokit retains responsibility for caching installation tokens.
+fork. Installation discovery for extension calls is never cached; Octokit caches
+the installation tokens themselves.
