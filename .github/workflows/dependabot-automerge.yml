@@ -70,15 +70,19 @@ jobs:
                 return core.info(`Waiting for a successful latest ${workflow} run at this commit.`);
               }
             }
-            // Reject branches containing human-authored or human-committed additions.
+            // Require Dependabot as author. GitHub also commits Dependabot updates
+            // as web-flow, which counts only with a verified signature.
+            const committedForBot = commit => commit.committer?.login === bot ||
+              (commit.committer?.login === "web-flow" &&
+                commit.commit.verification?.verified === true);
             const { data: commits } = await github.rest.pulls.listCommits({
               ...repo, pull_number: pr.number, per_page: 100,
             });
             if (commits.length !== pr.commits ||
                 commits.at(-1)?.sha !== run.head_sha ||
                 !commits.every(commit => commit.author?.login === bot &&
-                  commit.committer?.login === bot)) {
-              return core.info("Every PR commit must be authored and committed by Dependabot.");
+                  committedForBot(commit))) {
+              return core.info("Every PR commit must be authored by Dependabot, and committed by it or signed by GitHub.");
             }
             const { data: merged } = await github.rest.pulls.merge({
               ...repo, pull_number: pr.number,
