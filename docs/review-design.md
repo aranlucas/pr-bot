@@ -38,8 +38,8 @@ installed SDK 1.18 / extension 0.9 surface:
 | Resolve App identity      | No authenticated-App metadata tool; the public Octokit client exposes `GET /app`.                              |
 
 GitHub operations reuse the SDK's public client and existing App token provider.
-Review publication stays in the extension executor with a local approval
-predicate. Revisit these exceptions when upstream supplies the missing
+Review publication is local too, because the extension's review tool omits
+`commit_id`. Revisit these exceptions when upstream supplies the missing
 capabilities. Automatic thread resolution is excluded because its thread-only
 input cannot select this App's repository installation.
 
@@ -59,7 +59,7 @@ still blocks it, and the bot's own merge needs a completed success. Fork heads
 are never approved, queued, or merged, because anyone can open one and PR text
 is the main prompt-injection channel. Automatic reviews start only for trusted
 authors, with Dependabot identified by its account ID because it has no standing
-association (aranlucas/lucas-kit#25 was `CONTRIBUTOR`). The merge gate itself
+association. The merge gate itself
 does not repeat that check: after a trusted mention, its other conditions apply.
 
 One clean merge used to run the readiness check four times. GitHub reporting a

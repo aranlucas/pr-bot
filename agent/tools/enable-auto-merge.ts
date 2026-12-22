@@ -15,6 +15,7 @@ const autoMergeState = z.object({
       state: z.literal("OPEN"),
       isDraft: z.literal(false),
       mergeStateStatus: z.string(),
+      baseRefName: z.string(),
       reviews: z.object({
         nodes: z.array(z.object({ state: z.string(), commit: z.object({ oid: z.string() }) })),
       }),
@@ -33,9 +34,96 @@ const autoMergeState = z.object({
   }),
 });
 
+const enabledAutoMerge = z.object({
+  enablePullRequestAutoMerge: z.object({
+    pullRequest: z.object({
+      merged: z.boolean(),
+      autoMergeRequest: z.object({ mergeMethod: z.literal("SQUASH") }).nullable(),
+    }),
+  }),
+});
+
+type AutoMergeState = z.infer<typeof autoMergeState>["repository"];
+
+/** Why the reviewed head cannot be queued or merged, or undefined when it can. */
+function staleReview({ pullRequest: pr }: AutoMergeState, headSha: string): string | undefined {
+  if (pr.headRefOid !== headSha) {
+    return "The PR head changed; review the new changes.";
+  }
+
+  const review = pr.reviews.nodes.at(-1);
+
+  return review?.state === "APPROVED" && review.commit.oid === headSha
+    ? undefined
+    : "Publish a clean approval for the current head before merging.";
+}
+
+function allowsQueueing({ autoMergeAllowed, pullRequest: pr }: AutoMergeState): boolean {
+  const protection = pr.baseRef?.branchProtectionRule;
+
+  return (
+    autoMergeAllowed &&
+    pr.mergeStateStatus === "BLOCKED" &&
+    protection?.requiresApprovingReviews === true &&
+    protection.dismissesStaleReviews &&
+    protection.requiredApprovingReviewCount >= 1
+  );
+}
+
+const ready = {
+  status: "ready",
+  reason: "Use merge-reviewed-pull-request; it checks readiness and pins the reviewed head.",
+} as const;
+
+function blocked(reason: string) {
+  return { status: "blocked", reason } as const;
+}
+
+const queueRequirements =
+  "Queueing requires repository auto-merge, a blocked PR, and branch protection requiring approvals and dismissing stale reviews.";
+
+/** Once this request is sent, a failure no longer proves that nothing happened. */
+async function enable(
+  octokit: ReturnType<typeof createOctokit>,
+  pullRequestId: string,
+  headSha: string,
+  signal: AbortSignal,
+) {
+  try {
+    const { pullRequest } = enabledAutoMerge.parse(
+      await octokit.graphql(
+        `
+        mutation EnableAutoMerge($input: EnablePullRequestAutoMergeInput!) {
+          enablePullRequestAutoMerge(input: $input) {
+            pullRequest { merged autoMergeRequest { mergeMethod } }
+          }
+        }
+      `,
+        {
+          input: { pullRequestId, expectedHeadOid: headSha, mergeMethod: "SQUASH" },
+          request: { signal },
+        },
+      ),
+    ).enablePullRequestAutoMerge;
+
+    if (pullRequest.merged) {
+      return { status: "merged" } as const;
+    }
+
+    return pullRequest.autoMergeRequest
+      ? ({ status: "queued", mergeMethod: pullRequest.autoMergeRequest.mergeMethod } as const)
+      : blocked("GitHub returned no active auto-merge request.");
+  } catch {
+    return {
+      status: "unconfirmed",
+      reason: "GitHub may have queued or merged this PR; refresh it before reporting the outcome.",
+    } as const;
+  }
+}
+
 export default defineTool({
   description:
-    "Check merge readiness after publishing a clean approval. Queue GitHub squash auto-merge while required approvals or checks are pending; requires repository auto-merge and branch protection that dismisses stale approvals. For queued results, update the existing summary to confirm GitHub owns the wait, then finish. A ready result permits trying merge-reviewed-pull-request, which runs the full readiness check. For blocked results, update the summary with the reason and finish. A merged result ends the turn immediately.",
+    "Check merge readiness after publishing a clean approval. Queue GitHub squash auto-merge while required approvals or checks are pending; requires repository auto-merge and branch protection that dismisses stale approvals. For queued results, update the existing summary to confirm GitHub owns the wait, then finish. A ready result permits trying merge-reviewed-pull-request, which runs the full readiness check. For blocked results, update the summary with the reason and finish. An unconfirmed result means GitHub may already have queued or merged the PR: refresh it before reporting anything. A merged result ends the turn immediately.",
   inputSchema: z.object({}),
   async execute(_input, ctx) {
     // SDK 1.18 has no auto-merge tool; its public Octokit client covers the
@@ -43,7 +131,7 @@ export default defineTool({
     const target = currentPullRequest(ctx);
 
     if (!target) {
-      return { status: "blocked", reason: "A signed GitHub PR invocation is required." };
+      return blocked("A signed GitHub PR invocation is required.");
     }
 
     // Bind every later check to the head assessed when this call began. A
@@ -51,10 +139,7 @@ export default defineTool({
     const recorded = currentMergeAssessment(ctx);
 
     if (recorded?.status !== "eligible") {
-      return {
-        status: "blocked",
-        reason: "Merge blocked: record an eligible assessment in this turn before merging.",
-      };
+      return blocked("Merge blocked: record an eligible assessment in this turn before merging.");
     }
 
     const { headSha } = recorded.assessment;
@@ -63,15 +148,17 @@ export default defineTool({
       ctx.abortSignal.throwIfAborted();
 
       const octokit = createOctokit(await sessionToken(ctx, "write"));
+      const botLogin = await githubBotLogin();
 
-      const state = autoMergeState.safeParse(
-        await octokit.graphql(
-          `
+      const readState = async () =>
+        autoMergeState.parse(
+          await octokit.graphql(
+            `
         query AutoMergeReadiness($owner: String!, $repo: String!, $pullNumber: Int!, $botLogin: String!) {
           repository(owner: $owner, name: $repo) {
             autoMergeAllowed
             pullRequest(number: $pullNumber) {
-              id headRefOid state isDraft mergeStateStatus
+              id headRefOid state isDraft mergeStateStatus baseRefName
               reviews(last: 1, author: $botLogin) { nodes { state commit { oid } } }
               baseRef { branchProtectionRule {
                 requiresApprovingReviews dismissesStaleReviews requiredApprovingReviewCount
@@ -80,40 +167,27 @@ export default defineTool({
           }
         }
       `,
-          { ...target, botLogin: await githubBotLogin(), request: { signal: ctx.abortSignal } },
-        ),
-      );
+            { ...target, botLogin, request: { signal: ctx.abortSignal } },
+          ),
+        ).repository;
 
-      if (!state.success) {
-        return {
-          status: "blocked",
-          reason: "Current GitHub merge readiness could not be verified.",
-        };
-      }
+      const first = await readState();
+      const firstStale = staleReview(first, headSha);
 
-      const pr = state.data.repository.pullRequest;
-
-      if (pr.headRefOid !== headSha) {
-        return { status: "blocked", reason: "The PR head changed; review the new changes." };
-      }
-
-      const review = pr.reviews.nodes.at(-1);
-
-      if (review?.state !== "APPROVED" || review.commit.oid !== pr.headRefOid) {
-        return {
-          status: "blocked",
-          reason: "Publish a clean approval for the current head before merging.",
-        };
+      if (firstStale !== undefined) {
+        return blocked(firstStale);
       }
 
       // Nothing is left to queue. The merge tool runs the full readiness check
       // immediately before its pinned write, so an earlier copy proves nothing.
-      if (pr.mergeStateStatus === "CLEAN") {
-        return {
-          status: "ready",
-          reason:
-            "Use merge-reviewed-pull-request; it checks readiness and pins the reviewed head.",
-        };
+      if (first.pullRequest.mergeStateStatus === "CLEAN") {
+        return ready;
+      }
+
+      // The settings rarely change, so this saves a readiness run that cannot
+      // lead to a queue. The read below is the one that authorizes the write.
+      if (!allowsQueueing(first)) {
+        return blocked(queueRequirements);
       }
 
       const decision = await approveMerge(
@@ -126,74 +200,39 @@ export default defineTool({
       );
 
       if (decision.type === "denied") {
-        return { status: "blocked", reason: decision.reason };
+        return blocked(decision.reason);
       }
 
       if (decision.headSha !== headSha) {
-        return { status: "blocked", reason: "The PR head changed; review the new changes." };
+        return blocked("The PR head changed; review the new changes.");
       }
 
-      const protection = pr.baseRef?.branchProtectionRule;
+      // `expectedHeadOid` pins the head but not the base, whose protection is
+      // what makes queueing safe. Read both again after the slower checks.
+      const current = await readState();
+      const stale = staleReview(current, headSha);
 
-      if (
-        pr.mergeStateStatus !== "BLOCKED" ||
-        !state.data.repository.autoMergeAllowed ||
-        !protection?.requiresApprovingReviews ||
-        !protection.dismissesStaleReviews ||
-        protection.requiredApprovingReviewCount < 1
-      ) {
-        return {
-          status: "blocked",
-          reason:
-            "Queueing requires repository auto-merge, a blocked PR, and branch protection requiring approvals and dismissing stale reviews.",
-        };
+      if (stale !== undefined) {
+        return blocked(stale);
+      }
+
+      if (current.pullRequest.baseRefName !== decision.base) {
+        return blocked("The PR's base branch changed; review it against the new base.");
+      }
+
+      if (current.pullRequest.mergeStateStatus === "CLEAN") {
+        return ready;
+      }
+
+      if (!allowsQueueing(current)) {
+        return blocked(queueRequirements);
       }
 
       ctx.abortSignal.throwIfAborted();
 
-      const result = z
-        .object({
-          enablePullRequestAutoMerge: z.object({
-            pullRequest: z.object({
-              merged: z.boolean(),
-              autoMergeRequest: z.object({ mergeMethod: z.literal("SQUASH") }).nullable(),
-            }),
-          }),
-        })
-        .parse(
-          await octokit.graphql(
-            `
-        mutation EnableAutoMerge($input: EnablePullRequestAutoMergeInput!) {
-          enablePullRequestAutoMerge(input: $input) {
-            pullRequest { merged autoMergeRequest { mergeMethod } }
-          }
-        }
-      `,
-            {
-              input: {
-                pullRequestId: pr.id,
-                expectedHeadOid: headSha,
-                mergeMethod: "SQUASH",
-              },
-              request: { signal: ctx.abortSignal },
-            },
-          ),
-        );
-
-      const queued = result.enablePullRequestAutoMerge.pullRequest;
-
-      if (queued.merged) {
-        return { status: "merged" };
-      }
-
-      return queued.autoMergeRequest
-        ? { status: "queued", mergeMethod: queued.autoMergeRequest.mergeMethod }
-        : { status: "blocked", reason: "GitHub returned no active auto-merge request." };
+      return await enable(octokit, current.pullRequest.id, headSha, ctx.abortSignal);
     } catch {
-      return {
-        status: "blocked",
-        reason: "GitHub auto-merge could not be confirmed; inspect the PR before retrying.",
-      };
+      return blocked("Current GitHub merge readiness could not be verified.");
     }
   },
   endsTurn: (output) => output.status === "merged",

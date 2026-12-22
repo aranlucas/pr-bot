@@ -601,8 +601,12 @@ describe("native GitHub webhook integration", () => {
     },
     { name: "a deleted fork", changes: { head: { sha: "head", repo: null } } },
     {
-      name: "a user named like Dependabot",
-      changes: { author_association: "NONE", user: { ...dependabot, id: 5, type: "User" } },
+      name: "a bot named like Dependabot with another account ID",
+      changes: { author_association: "NONE", user: { ...dependabot, id: 5 } },
+    },
+    {
+      name: "Dependabot's account ID on a user account",
+      changes: { author_association: "NONE", user: { ...dependabot, type: "User" } },
     },
     {
       name: "Dependabot content served from a fork",

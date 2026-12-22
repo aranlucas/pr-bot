@@ -204,6 +204,7 @@ async function fixture() {
     state: "OPEN",
     isDraft: false,
     mergeStateStatus: "BLOCKED",
+    baseRefName: "main",
     reviews: { nodes: [{ state: "APPROVED", commit: { oid: sha } }] },
     baseRef: {
       branchProtectionRule: {
@@ -224,6 +225,7 @@ async function fixture() {
 
   const mutations: unknown[] = [];
   let queueError = false;
+  let onRequest: ((call: string) => void) | undefined;
   let mergeOnEnable = false;
   let reads = 0;
   let mergeHead = sha;
@@ -235,6 +237,7 @@ async function fixture() {
     const path = url.pathname;
     const method = init?.method ?? "GET";
     calls.push(`${verb(path, init)} ${path}`);
+    onRequest?.(`${verb(path, init)} ${path}`);
     const authorization = new Headers(init?.headers).get("authorization");
 
     if (path === "/app") {
@@ -375,7 +378,7 @@ async function fixture() {
       );
     }
 
-    if (path === `/repos/policy/app/compare/main...${sha}`) {
+    if (/^\/repos\/policy\/app\/compare\/[a-z]+\.\.\.(a{40}|b{40})$/u.test(path)) {
       return Promise.resolve(
         Response.json({ total_commits: data.commitTotal, commits: data.commits }),
       );
@@ -424,6 +427,9 @@ async function fixture() {
     cancellation,
     mutations,
     mergeBodies,
+    onRequest(listener: (call: string) => void) {
+      onRequest = listener;
+    },
     pushBeforeMerge() {
       mergeHead = "b".repeat(40);
     },
@@ -860,7 +866,6 @@ test.each([
   "unknown mergeability",
   "draft",
   "new head",
-  "mutation fails",
 ])("queueing fails closed when %s", async (condition) => {
   const f = await fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
@@ -890,12 +895,49 @@ test.each([
     pr.headRefOid = "new-head";
   }
 
-  if (condition === "mutation fails") {
-    f.failQueue();
-  }
+  assert.deepInclude(await f.queue(), { status: "blocked" });
+  assert.deepEqual(f.mutations, []);
+});
+
+test("a queue request GitHub does not confirm is never reported as blocked", async () => {
+  const f = await fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  f.failQueue();
+
+  // The write may have landed, so "blocked" would tell a human to merge a PR
+  // that GitHub already queued or merged.
+  assert.deepInclude(await f.queue(), { status: "unconfirmed" });
+  assert.lengthOf(f.mutations, 1);
+});
+
+test.each([
+  { change: "the base moves before the readiness check", moveOn: "QUERY /graphql" },
+  { change: "protection is removed during the check", moveOn: "GET /repos/policy/app/pulls/42" },
+])("queueing uses protection for the base it checked: $change", async ({ moveOn }) => {
+  const f = await fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  const pr = f.queueState.repository.pullRequest;
+  let moved = false;
+
+  // The head never changes, so `expectedHeadOid` alone would accept this queue.
+  f.onRequest((call) => {
+    if (moved || call !== moveOn) {
+      return;
+    }
+
+    moved = true;
+
+    if (moveOn.startsWith("QUERY")) {
+      f.data.pr.base.ref = "unprotected";
+      f.data.finalPr.base.ref = "unprotected";
+    } else {
+      pr.baseRef.branchProtectionRule.requiredApprovingReviewCount = 0;
+    }
+  });
 
   assert.deepInclude(await f.queue(), { status: "blocked" });
-  assert.lengthOf(f.mutations, condition === "mutation fails" ? 1 : 0);
+  assert.isTrue(moved);
+  assert.deepEqual(f.mutations, []);
 });
 
 test("a ready approved head uses the reviewed-head merge path without enabling auto-merge", async () => {
@@ -959,20 +1001,46 @@ test.each([true, false])(
     const f = await fixture();
     await recordAssessment.execute({ ...assessment }, ctx);
 
-    // REST reports the first head. A concurrent assessment and the subsequent
-    // GraphQL read both see the new head, which already has a bot approval.
+    // Everything GitHub reports after the call begins is the new head, already
+    // approved by the bot. Only the head captured at the start can stop this.
     const pending = f.queue();
     const next = "b".repeat(40);
     await recordAssessment.execute({ ...assessment, headSha: next, reviewOnly }, ctx);
     const pr = f.queueState.repository.pullRequest;
     pr.headRefOid = next;
     pr.reviews.nodes[0].commit.oid = next;
+    f.data.pr.head.sha = next;
+    f.data.finalPr.head.sha = next;
 
     const result = await pending;
     assert.deepEqual(f.mutations, []);
     assert.deepInclude(result, { status: "blocked" });
   },
 );
+
+test("a reassessment between the approval read and the readiness check cannot queue", async () => {
+  const f = await fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  const next = "b".repeat(40);
+  const recorded = structuredClone(stored);
+  assert.ok(recorded);
+  let reassessed = false;
+
+  f.onRequest((call) => {
+    if (reassessed || call !== "QUERY /graphql") {
+      return;
+    }
+
+    reassessed = true;
+    stored = { ...recorded, assessment: { ...recorded.assessment, headSha: next } };
+    f.data.pr.head.sha = next;
+    f.data.finalPr.head.sha = next;
+  });
+
+  assert.deepInclude(await f.queue(), { status: "blocked" });
+  assert.isTrue(reassessed);
+  assert.deepEqual(f.mutations, []);
+});
 
 test.each(["unavailable", "malformed"])(
   "an %s App identity blocks approval, merging, and queueing, then recovers safely",

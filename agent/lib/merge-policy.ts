@@ -68,7 +68,7 @@ interface DeniedMerge {
   reason: string;
 }
 
-type MergeDecision = { type: "allowed"; headSha: string } | DeniedMerge;
+type MergeDecision = { type: "allowed"; headSha: string; base: string } | DeniedMerge;
 
 function denied(reason: string): DeniedMerge {
   return { type: "denied", reason: `Merge blocked: ${reason}` };
@@ -239,8 +239,8 @@ export async function approveMerge(
     }
 
     // A concurrent reassessment can replace session state during these reads.
-    // Carry the checked head through to the write.
-    return { type: "allowed", headSha: pr.headSha };
+    // Carry the checked head and base through to the write.
+    return { type: "allowed", headSha: pr.headSha, base: pr.base };
   } catch {
     return denied("current GitHub readiness could not be verified; leave merging to a human.");
   }
