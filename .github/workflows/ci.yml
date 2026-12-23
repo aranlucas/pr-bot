@@ -27,6 +27,7 @@ jobs:
           runtime: node@26
           # Seed the shared store for the other validation jobs.
           cache: true
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           require-lockfile: true
       - run: pnpm test
   typecheck:
