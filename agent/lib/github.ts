@@ -12,19 +12,24 @@ const auth = createAppAuth({
 
 const appIdentity = z.object({ slug: z.string().regex(/^[a-z0-9-]+$/iu) });
 
-let botLogin: string | undefined;
+let botLogin: Promise<string> | undefined;
 
 // SDK 1.25 identifies an App only from a user token. Use its public
 // Octokit client with App auth, independently of the channel's mention alias.
-export async function githubBotLogin(): Promise<string> {
-  if (botLogin !== undefined) {
-    return botLogin;
-  }
-
+async function fetchBotLogin(): Promise<string> {
   const { token } = await auth({ type: "app" });
   const { data } = await createOctokit(token).rest.apps.getAuthenticated();
   const { slug } = appIdentity.parse(data);
-  botLogin = `${slug.toLowerCase()}[bot]`;
+
+  return `${slug.toLowerCase()}[bot]`;
+}
+
+export function githubBotLogin(): Promise<string> {
+  // Share the App lookup across concurrent turns, but never cache a failure.
+  botLogin ??= fetchBotLogin().catch((error) => {
+    botLogin = undefined;
+    throw error;
+  });
 
   return botLogin;
 }

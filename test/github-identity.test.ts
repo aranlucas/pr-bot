@@ -16,7 +16,7 @@ beforeEach(() => {
 test.each([
   { status: 404, body: { message: "Not found" } },
   { status: 200, body: { slug: "untrusted/account" } },
-])("App identity failures are retried on the next call: %j", async ({ status, body }) => {
+])("App identity callers share a retry after failure: %j", async ({ status, body }) => {
   const { githubBotLogin } = await import("../agent/lib/github.js");
 
   const fetch = vi
@@ -45,7 +45,10 @@ test.each([
     return Promise.resolve(Response.json({ id: 5335315, slug: "Patchling-PR" }));
   });
 
-  assert.strictEqual(await githubBotLogin(), "patchling-pr[bot]");
+  assert.deepEqual(await Promise.all([githubBotLogin(), githubBotLogin()]), [
+    "patchling-pr[bot]",
+    "patchling-pr[bot]",
+  ]);
   assert.strictEqual(await githubBotLogin(), "patchling-pr[bot]");
   assert.lengthOf(fetch.mock.calls, 2);
 });
