@@ -193,10 +193,10 @@ importers:
         version: 1.0.16
       '@github-tools/eve-extension':
         specifier: ^0.16.0
-        version: 0.16.0(@vercel/connect@3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+        version: 0.16.0(@vercel/connect@3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       '@github-tools/sdk':
         specifier: ^1.25.0
-        version: 1.25.0(@vercel/connect@3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(zod@4.6.7)
+        version: 1.25.0(@vercel/connect@3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(zod@4.6.7)
       '@octokit/auth-app':
         specifier: ^8.3.1
         version: 8.3.1
@@ -208,13 +208,13 @@ importers:
         version: 0.13.11(typescript@7.1.2)(zod@4.6.7)
       '@vercel/connect':
         specifier: ^3.0.7
-        version: 3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))
+        version: 3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))
       ai:
-        specifier: ^7.1.17
-        version: 7.1.17(zod@4.6.7)
+        specifier: ^7.1.18
+        version: 7.1.18(zod@4.6.7)
       eve:
         specifier: ^1.24.0
-        version: 1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+        version: 1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -230,7 +230,7 @@ importers:
         version: 26.6.12
       e2e:
         specifier: 0.26.1
-        version: 0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.17(zod@4.6.7))
+        version: 0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7))
       husky:
         specifier: ^9.1.7
         version: 9.1.7
@@ -258,8 +258,8 @@ importers:
 
 packages:
 
-  '@ai-sdk/gateway@4.0.178':
-    resolution: {integrity: sha512-vswGthV9Yi+uTmKbtbJkNUqkcBG/aCAQfvZc1dz9roMldNLKuwDLRq/AA1Ud4g8pjVl06HhcPGhK9/pjNXaqHQ==}
+  '@ai-sdk/gateway@4.0.179':
+    resolution: {integrity: sha512-tjhArIMI1QA38O9Ay4njtU3vHevCeZLB4QGY0kwxbyWMCKHykCSLpc7NT5QJQrUC/HQ8WNuBkv+ON/X5JzZmNw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1629,8 +1629,8 @@ packages:
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
 
-  ai@7.1.17:
-    resolution: {integrity: sha512-tGMZeaK50RtHaPkBnIdps2TqA7wHp6TmFT7fppwlxpXz/6MO6b/LBRLUdfpCjFtuLCH5JKmdLNUSZkS3mkBvnw==}
+  ai@7.1.18:
+    resolution: {integrity: sha512-WtmH6b7J2cn3T++fSXhv6MiTI7O16icxaEtjJDzvnLaY+1IpJ3IAjruzFIPk1Sd4KUX2DqCDZBlDwa74OsRV2w==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -2376,7 +2376,7 @@ packages:
 
 snapshots:
 
-  '@ai-sdk/gateway@4.0.178(zod@4.6.7)':
+  '@ai-sdk/gateway@4.0.179(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.98(zod@4.6.7)
@@ -2435,21 +2435,21 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.1
 
-  '@e2e-dev/core@0.26.1(ai@7.1.17(zod@4.6.7))':
+  '@e2e-dev/core@0.26.1(ai@7.1.18(zod@4.6.7))':
     dependencies:
       '@napi-rs/image': 1.16.0
       pixelmatch: 8.0.0
       zod: 4.6.7
     optionalDependencies:
-      ai: 7.1.17(zod@4.6.7)
+      ai: 7.1.18(zod@4.6.7)
 
-  '@github-tools/eve-extension@0.16.0(@vercel/connect@3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))':
+  '@github-tools/eve-extension@0.16.0(@vercel/connect@3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))':
     dependencies:
-      '@github-tools/sdk': 1.25.0(@vercel/connect@3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(zod@4.6.7)
-      eve: 1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+      '@github-tools/sdk': 1.25.0(@vercel/connect@3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(zod@4.6.7)
+      eve: 1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       zod: 4.6.7
     optionalDependencies:
-      '@vercel/connect': 3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))
+      '@vercel/connect': 3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))
     transitivePeerDependencies:
       - '@ai-sdk/workflow'
       - '@nestjs/common'
@@ -2475,15 +2475,15 @@ snapshots:
       - vite
       - workflow
 
-  '@github-tools/sdk@1.25.0(@vercel/connect@3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(zod@4.6.7)':
+  '@github-tools/sdk@1.25.0(@vercel/connect@3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))))(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(zod@4.6.7)':
     dependencies:
-      ai: 7.1.17(zod@4.6.7)
-      evlog: 2.33.1(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+      ai: 7.1.18(zod@4.6.7)
+      evlog: 2.33.1(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       octokit: 5.0.7
       zod: 4.6.7
     optionalDependencies:
-      '@vercel/connect': 3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))
-      eve: 1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+      '@vercel/connect': 3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))
+      eve: 1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@nestjs/common'
       - '@nestjs/core'
@@ -3253,13 +3253,13 @@ snapshots:
     dependencies:
       execa: 5.1.1
 
-  '@vercel/connect@3.0.7(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))':
+  '@vercel/connect@3.0.7(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))':
     dependencies:
       '@vercel/oidc': 6.0.7
       '@vercel/oidc-verify': 1.0.2
     optionalDependencies:
-      ai: 7.1.17(zod@4.6.7)
-      eve: 1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+      ai: 7.1.18(zod@4.6.7)
+      eve: 1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   '@vercel/oidc-verify@1.0.2':
     dependencies:
@@ -3307,9 +3307,9 @@ snapshots:
 
   '@workflow/serde@4.1.0': {}
 
-  ai@7.1.17(zod@4.6.7):
+  ai@7.1.18(zod@4.6.7):
     dependencies:
-      '@ai-sdk/gateway': 4.0.178(zod@4.6.7)
+      '@ai-sdk/gateway': 4.0.179(zod@4.6.7)
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.98(zod@4.6.7)
       zod: 4.6.7
@@ -3357,11 +3357,11 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.17(zod@4.6.7)):
+  e2e@0.26.1(@ai-sdk/openai-compatible@3.0.111(zod@4.6.7))(ai@7.1.18(zod@4.6.7)):
     dependencies:
       '@ai-sdk/provider': 4.0.39
       '@clack/prompts': 1.9.0
-      '@e2e-dev/core': 0.26.1(ai@7.1.17(zod@4.6.7))
+      '@e2e-dev/core': 0.26.1(ai@7.1.18(zod@4.6.7))
       '@jridgewell/remapping': 2.3.5
       '@modelcontextprotocol/server': 2.4.0
       '@oxc-project/runtime': 0.161.0
@@ -3379,7 +3379,7 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       '@ai-sdk/openai-compatible': 3.0.111(zod@4.6.7)
-      ai: 7.1.17(zod@4.6.7)
+      ai: 7.1.18(zod@4.6.7)
 
   env-runner@0.3.13:
     dependencies:
@@ -3394,10 +3394,10 @@ snapshots:
     dependencies:
       '@types/estree': 1.0.9
 
-  eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)):
+  eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)):
     dependencies:
       '@opentelemetry/api': 1.10.0
-      ai: 7.1.17(zod@4.6.7)
+      ai: 7.1.18(zod@4.6.7)
       nitro: 3.0.261103-rc
       rolldown: 1.5.1
       zod: 4.6.7
@@ -3406,10 +3406,10 @@ snapshots:
 
   eventsource-parser@3.1.1: {}
 
-  evlog@2.33.1(ai@7.1.17(zod@4.6.7))(eve@1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)):
+  evlog@2.33.1(ai@7.1.18(zod@4.6.7))(eve@1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)):
     optionalDependencies:
-      ai: 7.1.17(zod@4.6.7)
-      eve: 1.24.0(ai@7.1.17(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+      ai: 7.1.18(zod@4.6.7)
+      eve: 1.24.0(ai@7.1.18(zod@4.6.7))(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       vite: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
 
   execa@5.1.1:
