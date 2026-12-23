@@ -46,13 +46,25 @@ function decision(assessment: Assessment) {
     reasons.push("missing_verification");
   }
 
-  const status = needsHuman
+  const status: keyof typeof nextAction = needsHuman
     ? "human_review_required"
     : reasons.length > 0
       ? "waiting_for_evidence"
       : "eligible";
 
   return { status, reasons };
+}
+
+const nextAction = {
+  eligible: "Publish an APPROVE review; merging still needs fresh GitHub checks.",
+  waiting_for_evidence: "Gather the missing evidence, then reassess this head.",
+  human_review_required: "A human must decide; do not merge.",
+} as const;
+
+export function statusLine(headSha: string, { status, reasons }: ReturnType<typeof decision>) {
+  const why = reasons.length > 0 ? reasons.join(", ") : "none";
+
+  return `Merge assessment: ${status} | head ${headSha} | reasons: ${why} | next: ${nextAction[status]}`;
 }
 
 interface RecordedAssessment {
@@ -105,5 +117,11 @@ export function recordMergeAssessment(input: Assessment, ctx: SessionContext) {
     status: result.status,
   }));
 
-  return { policyVersion: mergePolicyVersion, ...target, ...input, ...result };
+  return {
+    policyVersion: mergePolicyVersion,
+    ...target,
+    ...input,
+    ...result,
+    statusLine: statusLine(input.headSha, result),
+  };
 }

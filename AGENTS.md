@@ -3,6 +3,13 @@
 Read `README.md` for the agent's structure and `coding-standards.md` for the
 review criteria that also apply to changes here.
 
+## Verify locally
+
+Run `pnpm check` (about 10 seconds on a laptop). It runs lint, format check,
+typecheck, Vitest, and `pnpm test:e2e`, which builds and starts the compiled agent
+against fixture HTTP with a generated throwaway key and no secrets. It does not
+cover the production sandbox snapshot, a real GitHub App webhook, or model quality.
+
 ## Scripts: native first
 
 Before adding a script file (`scripts/`, `bin/`, `tools/`, root `*.sh|*.py|*.mjs`) or a package script that runs one, take the first rung that works:

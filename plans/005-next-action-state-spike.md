@@ -27,7 +27,8 @@ deterministic pieces already exist but nothing combines them:
 - `decision()` in `agent/lib/merge-assessment.ts:20-56`, which yields
   `eligible`, `waiting_for_evidence` or `human_review_required` with reasons.
 - The `enable-auto-merge` results `queued`, `ready`, `blocked` and `merged`.
-- `turn.failed` in `agent/hooks/failed-turns.ts`.
+- `turn.settled` (with `outcome` and `errorCode`) in `agent/instrumentation/runtime.ts`.
+  It is logged there.
 
 ## Questions the spike must answer
 
@@ -41,8 +42,8 @@ deterministic pieces already exist but nothing combines them:
 3. How does a failed turn surface without adding timeline noise? Eve's default
    `turn.failed` posts an error comment. Check whether the repo already
    suppresses it on PRs.
-4. Which existing tests would cover it (`test/github-results.test.ts`,
-   `test/merge-policy.test.ts`)?
+4. Which existing tests would cover it (`test/merge-policy.test.ts`,
+   `test/github-extension.test.ts`, `test/instrumentation.test.ts`)?
 
 ## Output
 

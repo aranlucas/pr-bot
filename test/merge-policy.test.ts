@@ -516,6 +516,38 @@ test.each([
 });
 
 test.each([
+  {
+    state: "eligible",
+    change: {},
+    line: `Merge assessment: eligible | head ${sha} | reasons: none | next: Publish an APPROVE review; merging still needs fresh GitHub checks.`,
+  },
+  {
+    state: "waiting_for_evidence",
+    change: { coverage: "incomplete", verification: "missing" },
+    line: `Merge assessment: waiting_for_evidence | head ${sha} | reasons: incomplete_coverage, missing_verification | next: Gather the missing evidence, then reassess this head.`,
+  },
+  {
+    state: "human_review_required",
+    change: { unresolvedFindings: true, blastRadius: "broad" },
+    line: `Merge assessment: human_review_required | head ${sha} | reasons: unresolved_findings, blast_radius_broad | next: A human must decide; do not merge.`,
+  },
+] as const)(
+  "the $state assessment hands the model one exact status line",
+  async ({ change, line }) => {
+    const output = await recordAssessment.execute({ ...assessment, ...change }, ctx);
+
+    if (Symbol.asyncIterator in output) {
+      throw new Error("record-merge-assessment must return a plain result");
+    }
+
+    assert.deepEqual(await recordAssessment.toModelOutput?.(output), {
+      type: "text",
+      value: `Copy this line verbatim into the PR summary:\n${line}`,
+    });
+  },
+);
+
+test.each([
   "absent",
   "previous turn",
   "previous policy",

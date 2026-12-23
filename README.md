@@ -23,8 +23,8 @@ Eve loads `.env.local` and listens on port 2000. Interactive sessions are
 disabled; signed GitHub webhooks start turns.
 
 Run `pnpm test` for Vitest or `pnpm check` for lint, formatting, type checking,
-and tests. Husky runs lint-staged, type checking, and tests before commits;
-GitHub Actions checks the same areas. Run `pnpm test:e2e` for the protocol job
+Vitest, and the e2e protocol job. Husky runs lint-staged, type checking, and tests before commits;
+GitHub Actions checks the same areas. Run `pnpm test:e2e` alone for the protocol job,
 and use the compile step in [CI](.github/workflows/ci.yml) for a local build
 with disposable credentials. Fixture tests disable Octokit's notification
 throttle because their responses are synthetic; production throttling stays on.

@@ -49,8 +49,8 @@ if the head moved past the reviewed SHA, review the new changes first.
 Keep one bot timeline summary per PR. Update it with
 `github__updatePullRequestComment`; create it with `github__addPullRequestComment`
 only when absent, at most once per turn. The summary carries the reviewed head
-SHA, verification evidence, merge danger, the recorded eligibility status and
-rationale, still-open findings, and the next action. Keep a clean low-risk
+SHA, verification evidence, merge danger, the recorded merge-assessment status line copied verbatim
+and your rationale, still-open findings, and the next action. Keep a clean low-risk
 review short. After a re-review, update the reviewed SHA and add comments only
 when findings, verification, or readiness materially changed.
 
