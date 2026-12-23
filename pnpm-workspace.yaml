@@ -6,10 +6,6 @@ minimumReleaseAgeExclude:
   - "@aranlucas/kit-skills@1.0.16"
   # 1.24.0 lets an extension mount import getCurrentAuth, which scopes its tokens.
   - eve@1.24.0
-skills:
-  dirs:
-    - .agents/skills
-    - .claude/skills
 permissions:
   "@aranlucas/kit-skills@1.0.16":
     skills: true
