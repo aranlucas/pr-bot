@@ -10,8 +10,8 @@ Use the Node.js version in `.node-version` and the pnpm version in `package.json
 
 ```sh
 pnpm install --frozen-lockfile
-cp .env.example .env.local  # fill in the GitHub App and model credentials
-pnpm dev                    # port 2000; signed GitHub webhooks start turns
+pnpm dev                    # port 2000; varlock loads secrets from Infisical /pr-bot (.env.schema)
+                            # without Infisical access: NO_INFISICAL=true and put values in .env.local
 pnpm check                  # no secrets needed
 ```
 
