@@ -1,51 +1,30 @@
 # Agent guidance
 
-Read `README.md` for the agent's structure and `coding-standards.md` for the
-review criteria that also apply to changes here.
+`coding-standards.md` holds the review criteria that also apply to changes here.
 
-## Verify locally
+## Verification
 
-Run `pnpm check` (about 10 seconds on a laptop). It runs lint, format check,
-typecheck, Vitest, and `pnpm test:e2e`, which builds and starts the compiled agent
-against fixture HTTP with a generated throwaway key and no secrets. It does not
-cover the production sandbox snapshot, a real GitHub App webhook, or model quality.
+Run `pnpm check` (about 10 seconds, no secrets). It does not cover the production sandbox snapshot, a real GitHub App webhook, or model quality.
 
-## Scripts: native first
+## GitHub capabilities
 
-Before adding a script file (`scripts/`, `bin/`, `tools/`, root `*.sh|*.py|*.mjs`) or a package script that runs one, take the first rung that works:
+- Prefer the GitHub Tools extension over custom tools: add the tool to `include` in `agent/extensions/github.ts` and give every write an approval policy there. Check names in the installed `@github-tools/sdk`.
+- Don't switch to a `preset`: presets gain tools in minor releases, including writes the bot must not have.
+- Keep `requireApproval` explicit. `'auto'` needs an AI Gateway evaluator unavailable to free-tier Vercel teams, and webhook turns have nobody to answer an approval prompt.
+- Write a custom tool, sandbox command, or GitHub wrapper only when no extension tool can do the job, and state that missing capability in the PR.
+- Keep branch creation, PR creation and thread resolution out of `include`. The bot once opened and merged its own PR despite instructions, and a thread ID cannot be tied to the signed PR.
+- The local review, merge and auto-merge tools exist because the extension's versions omit the reviewed SHA (`commit_id`, `sha`, `expectedHeadOid`). Don't swap them back until upstream supports it.
+- Every write must stay bound to the signed webhook's repository and PR. File fixes go only to that PR's same-repository head branch, never the default branch or a fork.
+- Keep prompts, review text, tool arguments/results, raw errors and credentials out of the bot's logs and Sentry.
 
-1. A flag or subcommand of a tool the repo already uses (`<tool> --help`).
-2. Declarative config for that tool (`tsconfig.json`, `vitest.config.ts`, `.oxlintrc.json`, `oxfmt.config.ts`, `pnpm-workspace.yaml`).
-3. A maintained plugin for that tool.
-4. A one-line package.json script that calls a native command.
-5. A test in the existing runner (Vitest), for anything that asserts.
-6. A custom script, only for behavior specific to this repo. Its first comment names the native rung it couldn't use and why. It has a test in the existing runner, and the PR that adds it quotes that comment.
+## Dependencies
 
-## Code: libraries first
+- Keep `@vercel/connect` a direct dependency: `@github-tools/sdk/connect` imports it but lists it only as an optional peer, so pnpm would drop it.
+- When upgrading `@aranlucas/kit-skills`, update its exact permission version in `pnpm-workspace.yaml`.
 
-Before hand-writing general-purpose code, use a well-maintained library: actively released, widely adopted, typed, and a fit for this stack. Reach for one already in the dependencies first. Write custom code for domain logic and for the glue no library covers. A PR that adds a dependency says why it was picked; a PR that hand-writes something a library covers names the library and why it didn't fit.
+## Conventions
 
-- GitHub capabilities → `@github-tools/eve-extension` and `@github-tools/sdk`.
-- GitHub App authentication → `@octokit/auth-app` `createAppAuth`.
-- Runtime and environment validation → `zod` and `@t3-oss/env-core`.
-
-Prefer the GitHub Tools extension over authoring tools. To give the agent a new
-GitHub capability, add the tool to `include` in `agent/extensions/github.ts`
-before writing anything custom, and give every write an approval policy there.
-Check the tool names in the installed `@github-tools/sdk` (shipped with
-`@github-tools/eve-extension`). Don't switch to a `preset`: presets gain tools in
-minor releases, including writes the bot must not have.
-
-Write a custom tool, sandbox command, or GitHub wrapper only when no extension
-tool can do the job, and state that missing capability in the PR.
-
-## Tests
-
-- Before adding a test, name the specific behavior, a credible mistake it
-  should catch, and an independently justified expected result.
-- Prefer small, fast, reliable tests whose failures point to the broken behavior.
-  Use integration/E2E tests for interactions isolated tests cannot establish.
-- Do not reproduce implementation logic in assertions or mocks.
-- Protect contracts, not incidental internal structure.
-- Distinguish temporary development scaffolding from maintainable checks.
+- **Scripts:** before adding a script file, or a package script that runs one, try in order: an existing tool's flag, its declarative config, a maintained plugin, a one-line package.json command, a Vitest test. A custom script is only for repo-specific behavior: its first comment names the native option it couldn't use and why, it has a test, and the PR quotes that comment.
+- **Libraries:** prefer a maintained, typed library over hand-written general-purpose code, starting with existing dependencies. A PR that adds one says why it was picked; a PR that hand-writes what a library covers names the library and why it didn't fit. Use `@octokit/auth-app` for App authentication, and `zod` with `@t3-oss/env-core` for validation.
+- **Tests:** before adding one, name the behavior, a credible mistake it catches, and an independently justified expected result. Assert on observable contracts, and do not mirror implementation logic in assertions or mocks. Use integration/E2E tests only for interactions isolated tests cannot establish. Remove temporary scaffolding.
 - Never delete or weaken a failing test just to make the suite pass.
