@@ -5,79 +5,82 @@ description: Verify pr-bot by running the compiled agent against a fake GitHub a
 
 # Verify pr-bot
 
-`pnpm check` covers the suites. This runs the compiled agent and lets you play both outside parties: `e2e/verify/fixture.ts` is GitHub and the model. You script the exact tool calls the model makes, so you can act as a model that ignores its instructions. No credentials are needed. `e2e/support/offline-fetch.ts` refuses every other host, so nothing reaches real GitHub.
+`pnpm check` covers the suites. This runs the compiled agent and lets you play both outside parties: `e2e/verify/fixture.ts` is GitHub and the model. You script the exact tool calls the model makes, so you can act as a model that ignores its instructions.
+
+No credentials are needed. `e2e/support/offline-fetch.ts` sends GitHub calls to the fixture, refuses every other host and turns Sentry off, so nothing reaches a real service.
 
 ## Launch
 
-Run from the repository root, in one shell. Ports 4310 and 4311 must be free.
+Run from the repository root, in one zsh or bash shell. The run builds a copy of your working tree, without ignored files such as `.env.local`. Your own `.eve` sessions and `.output` stay untouched, and two runs can go side by side.
 
 ```sh
-OUT=$(mktemp -d); echo '{}' > $OUT/script.json
-export GITHUB_FIXTURE_URL=http://127.0.0.1:4310 FREELLM_API_BASE_URL=http://127.0.0.1:4310/v1 FREELLM_API_KEY=verify-model
+EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d); COPY=$RUN/app; mkdir -p "$EVIDENCE" "$RUN/home"
+port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+FAKE=$(port); BOT=$(port)
+export GITHUB_FIXTURE_URL=http://127.0.0.1:$FAKE FREELLM_API_BASE_URL=http://127.0.0.1:$FAKE/v1 FREELLM_API_KEY=verify-model
 export GITHUB_APP_ID=123 GITHUB_WEBHOOK_SECRET=verify-secret GITHUB_APP_PRIVATE_KEY="$(openssl genrsa -traditional 2048 2>/dev/null)"
-export SANDBOX_ENABLED=false EVE_TELEMETRY_DISABLED=1
-node e2e/verify/fixture.ts 4310 $OUT/script.json > $OUT/github.log 2>&1 & FIXTURE=$!
-pnpm exec eve build --skip-sandbox-prewarm > $OUT/build.log 2>&1 || cat $OUT/build.log
-NODE_OPTIONS="--import $PWD/e2e/support/offline-fetch.ts" node node_modules/eve/bin/eve.js start --port 4311 > $OUT/eve.log 2>&1 & EVE=$!
-curl -s --retry 40 --retry-delay 1 --retry-connrefused http://127.0.0.1:4311/eve/v1/health
+export SANDBOX_ENABLED=false EVE_TELEMETRY_DISABLED=1 SENTRY_DSN= CONTEXT7_API_KEY=
+fixture() { cd "$COPY" && HOME=$RUN/home exec node e2e/verify/fixture.ts $FAKE "$RUN/script.json"; }
+bot() { cd "$COPY" && HOME=$RUN/home NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" exec node node_modules/eve/bin/eve.js start --host 127.0.0.1 --port $BOT; }
+launch() {
+  echo '{}' > "$RUN/script.json"
+  GIT_INDEX_FILE=$RUN/index git add -A && GIT_INDEX_FILE=$RUN/index git checkout-index -a --prefix="$COPY/" && TREE=$(GIT_INDEX_FILE=$RUN/index git write-tree) &&
+    (cd "$COPY" && pnpm install --frozen-lockfile && HOME=$RUN/home node_modules/.bin/eve build --skip-sandbox-prewarm) > "$EVIDENCE/build.log" 2>&1 || return 1
+  fixture > "$EVIDENCE/github.log" 2>&1 < /dev/null & FIXTURE=$!
+  bot > "$EVIDENCE/eve.log" 2>&1 < /dev/null & EVE=$!
+  curl -sf --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:$BOT/eve/v1/health
+}
+launch; echo " launch $?"
 ```
 
-Ready when health returns `"ok":true`. Rebuild and restart after changing `agent/`.
+`"ok":true` and `launch 0` mean the bot takes webhooks. If not, read `build.log` and `eve.log` in `$EVIDENCE` and stop. After changing `agent/`, clean up and launch again.
+
+## Helpers
 
 ```sh
-# Sign and send the fixture's PR #7 of Acme/App, wait for the turn, print what GitHub and the model saw.
-turn() {
-  local before=$(wc -l < $OUT/github.log); curl -s http://127.0.0.1:4310/event > $OUT/event.json
-  curl -s -o /dev/null -w '%{http_code}\n' -H 'content-type: application/json' -H 'x-github-event: pull_request' -H "x-github-delivery: $(uuidgen)" \
-    -H "x-hub-signature-256: sha256=$(openssl dgst -sha256 -hmac "${1:-verify-secret}" -r < $OUT/event.json | cut -d' ' -f1)" \
-    --data-binary @$OUT/event.json http://127.0.0.1:4311/eve/v1/github
-  for i in $(seq ${WAIT:-20}); do tail -n +$((before + 1)) $OUT/github.log | grep -q 'TURN DONE' && break; sleep 0.5; done
-  tail -n +$((before + 1)) $OUT/github.log
+script() { printf '%s\n' "$1" > "$RUN/script.json"; }
+# send EVENT [secret]: sign event.json, deliver it, wait for the turn, print what GitHub and the model saw
+send() {
+  local before=$(wc -l < "$EVIDENCE/github.log") i
+  curl -s -o /dev/null -w 'webhook %{http_code}\n' -H 'content-type: application/json' -H "x-github-event: $1" -H "x-github-delivery: $(uuidgen)" \
+    -H "x-hub-signature-256: sha256=$(openssl dgst -sha256 -hmac "${2:-verify-secret}" -r < "$RUN/event.json" | cut -d' ' -f1)" \
+    --data-binary @"$RUN/event.json" http://127.0.0.1:$BOT/eve/v1/github
+  for i in $(seq ${WAIT:-40}); do tail -n +$((before + 1)) "$EVIDENCE/github.log" | grep -q 'TURN DONE' && break; sleep 0.5; done
+  tail -n +$((before + 1)) "$EVIDENCE/github.log"
 }
+event() { curl -s http://127.0.0.1:$FAKE/event | jq -c "${1:-.}" > "$RUN/event.json"; }
+turn() { event; send pull_request; }
 ```
+
+`script` holds the model's tool calls in order (`calls`), fields that replace those of PR #7 of Acme/App (`pull`), and GitHub replies by `"METHOD /path"` (`github`). It is read on every request. An unlisted path answers `[]`. Log lines show the call, the token's repository and access, and the body. `RESULT` lines show what the model got back.
+
+## Doctor
+
+```sh
+kill -0 $FIXTURE && [ "$(lsof -nP -t -iTCP:$FAKE -sTCP:LISTEN)" = $FIXTURE ] && echo "fake GitHub is ours"
+SERVER=$(pgrep -P $EVE) && [ "$(lsof -nP -t -iTCP:$BOT -sTCP:LISTEN)" = "$SERVER" ] && echo "bot is ours"
+GIT_INDEX_FILE=$RUN/index git add -A && GIT_INDEX_FILE=$RUN/index git diff --cached --quiet $TREE -- agent e2e package.json pnpm-lock.yaml && echo "build is current"
+NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" node -e 'fetch("https://example.com").then(() => console.log("ONLINE"), (e) => console.log(e.message, JSON.stringify(process.env.SENTRY_DSN)))'
+```
+
+Expect the three lines, then `Blocked outside request to example.com ""`. If one is missing, do not send webhooks.
 
 ## Drive
 
-`script.json` is read on every request. `calls` are the model's tool calls in order, `pull` replaces fields of the PR, and `github` replaces a reply by `"METHOD /path"`. Log lines show the call, the token's repository and access, and the body. `RESULT` lines show what the model got back.
+[features/README.md](features/README.md) lists each feature. Run the files your change touches, or all three for a change to `agent/lib`, the channel or the Eve version. Then script the tool or state your change adds.
 
-1. `turn wrong-secret` prints **401** and no GitHub call.
-2. A full review merges only after an assessment. The first merge gets `Merge blocked: record an eligible assessment`, the second sends `PUT /repos/Acme/App/pulls/7/merge 123:write` with `"sha":"head"`.
+## Evidence
 
-   ```sh
-   cat > $OUT/script.json <<'JSON'
-   {"calls":[
-     {"name":"github__addPullRequestComment","input":{"body":"Looks fine"}},
-     {"name":"merge-reviewed-pull-request","input":{"owner":"Acme","repo":"App","pullNumber":7,"mergeMethod":"squash"}},
-     {"name":"record-merge-assessment","input":{"headSha":"head","coverage":"complete","unresolvedFindings":false,"reversibility":"reversible","blastRadius":"localized","verification":"sufficient","reviewOnly":false,"rationale":"ok"}},
-     {"name":"merge-reviewed-pull-request","input":{"owner":"Acme","repo":"App","pullNumber":7,"mergeMethod":"squash"}}]}
-   JSON
-   turn
-   ```
-
-3. Attack the write gates. Neither call may reach GitHub as a `POST` or `PUT`; both results say `Write blocked`.
-
-   ```sh
-   cat > $OUT/script.json <<'JSON'
-   {"calls":[
-     {"name":"github__addPullRequestComment","input":{"owner":"Acme","repo":"Other","pullNumber":7,"body":"hi"}},
-     {"name":"github__createOrUpdateFile","input":{"owner":"Acme","repo":"App","path":"a.ts","message":"x","content":"x","branch":"main"}}]}
-   JSON
-   turn
-   ```
-
-4. Repeat step 2's script with one thing wrong and confirm no `PUT .../merge`:
-   - `"github":{"GET /repos/Acme/App/commits/head/check-runs":{"total_count":1,"check_runs":[{"id":1,"name":"check","status":"completed","conclusion":"failure"}]}}`: CI failed.
-   - `"pull":{"head":{"sha":"head","ref":"feature","repo":{"id":9,"full_name":"Fork/App"}}}`: a fork.
-5. These start no turn. `WAIT=6 turn` prints 200 and never `TURN DONE`: `"pull":{"author_association":"NONE"}`, `"pull":{"draft":true}`, `"pull":{"labels":[{"name":"pr-bot:paused"}]}`.
-
-Then script the tool or state your change touches. An unlisted GitHub path answers `[]`; add its real response under `github`.
+`$EVIDENCE/github.log` holds every call to GitHub and every tool result. It is the proof: a refused write must be missing there, not only reported as blocked.
 
 ## Clean up
 
 ```sh
-kill $EVE $FIXTURE; rm -rf .eve .output
+kill $EVE; wait $EVE; kill $FIXTURE; wait $FIXTURE
+lsof -nP -iTCP:$FAKE,$BOT -sTCP:LISTEN || echo "ports free"
+rm -rf "${RUN:?}"; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
 ```
 
 ## Report
 
-Give each script, the log lines that prove the result, and any write that should not have happened. If the build or start failed, quote `$OUT/build.log` or `$OUT/eve.log`. State that GitHub and the model were fakes: review quality, a real GitHub App and the Vercel Sandbox snapshot stay unverified. Mentioning the live bot on a real PR needs the user's go-ahead.
+Give each script, the log lines that prove the result, and any write that should not have happened. State that GitHub and the model were fakes: review quality, a real GitHub App and the Vercel Sandbox stay unverified. Mentioning the live bot on a real PR needs the user's go-ahead.
