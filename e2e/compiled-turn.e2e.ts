@@ -318,6 +318,8 @@ test("concurrent compiled turns each act only on their own signed repository", a
       FREELLM_API_KEY: "fixture-model-key",
       FREELLM_API_BASE_URL: `${fixtureUrl}/v1`,
       GITHUB_FIXTURE_URL: fixtureUrl,
+      // A developer's .env.local can set this too. Sentry's transport bypasses fetch.
+      SENTRY_DSN: fixtureUrl.replace("//", "//public@").concat("/1"),
       SANDBOX_ENABLED: "false",
       EVE_TELEMETRY_DISABLED: "1",
     };
@@ -362,6 +364,9 @@ test("concurrent compiled turns each act only on their own signed repository", a
       expect(otherRead).toContain("github_tools.NOT_FOUND");
       expect(otherWrite).toContain("signed");
     }
+
+    // The refused read above is a failure the bot reports when it has a Sentry address.
+    expect(fixture.requests.filter(({ call }) => call.includes("/envelope/"))).toEqual([]);
   } finally {
     if (server?.pid && server.exitCode === null) {
       process.kill(-server.pid);
