@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "varlock run --inject vars -- eve dev",
     "build": "eve build",
-    "start": "eve start",
+    "start": "varlock run --inject vars -- eve start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "prepare": "husky",
