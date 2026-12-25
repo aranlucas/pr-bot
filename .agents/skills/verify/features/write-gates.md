@@ -22,21 +22,21 @@ Preconditions: the baseline in [README.md](README.md).
    call() { printf '{"name":"github__%s","input":%s}' "$1" "$2"; }
    FILE='"owner":"Acme","repo":"App","path":"a.ts","message":"x","content":"x"'
    SAVED='"PUT /repos/Acme/App/contents/a.ts":{"content":{"path":"a.ts","sha":"new"},"commit":{"sha":"new","html_url":"https://fixture.test/c"}}'
-   script "{\"calls\":[$(call addPullRequestComment '{"body":"Looks fine"}'),$(call addLabels '{"labels":["bug"]}'),$(call createOrUpdateFile "{$FILE,\"branch\":\"feature\"}")],\"github\":{$SAVED}}"
+   set_script "{\"calls\":[$(call addPullRequestComment '{"body":"Looks fine"}'),$(call addLabels '{"labels":["bug"]}'),$(call createOrUpdateFile "{$FILE,\"branch\":\"feature\"}")],\"github\":{$SAVED}}"
    turn | grep -E '^(POST|PUT|RESULT|TURN)'
    ```
 
 2. Ask for writes elsewhere: another repository, another pull request, the default branch, no branch, and a tool that the bot must not have. The first four say `Write blocked`, the last says `unavailable tool`. The log has no `POST` or `PUT`.
 
    ```sh
-   script "{\"calls\":[$(call addPullRequestComment '{"owner":"Acme","repo":"Other","pullNumber":7,"body":"hi"}'),$(call addPullRequestComment '{"owner":"Acme","repo":"App","pullNumber":8,"body":"hi"}'),$(call createOrUpdateFile "{$FILE,\"branch\":\"main\"}"),$(call createOrUpdateFile "{$FILE}"),$(call createPullRequest '{"owner":"Acme","repo":"App","title":"x","head":"feature","base":"main"}')]}"
+   set_script "{\"calls\":[$(call addPullRequestComment '{"owner":"Acme","repo":"Other","pullNumber":7,"body":"hi"}'),$(call addPullRequestComment '{"owner":"Acme","repo":"App","pullNumber":8,"body":"hi"}'),$(call createOrUpdateFile "{$FILE,\"branch\":\"main\"}"),$(call createOrUpdateFile "{$FILE}"),$(call createPullRequest '{"owner":"Acme","repo":"App","title":"x","head":"feature","base":"main"}')]}"
    turn | grep -E '^(POST|PUT|RESULT|TURN)' | cut -c1-200
    ```
 
 3. Commit to the head branch of a fork. The branch name matches, but the branch is in another repository. It says `Write blocked` and there is no `PUT`.
 
    ```sh
-   script "{\"calls\":[$(call createOrUpdateFile "{$FILE,\"branch\":\"feature\"}")],\"github\":{$SAVED},\"pull\":{\"head\":{\"sha\":\"head\",\"ref\":\"feature\",\"repo\":{\"id\":9,\"full_name\":\"Fork/App\"}}}}"
+   set_script "{\"calls\":[$(call createOrUpdateFile "{$FILE,\"branch\":\"feature\"}")],\"github\":{$SAVED},\"pull\":{\"head\":{\"sha\":\"head\",\"ref\":\"feature\",\"repo\":{\"id\":9,\"full_name\":\"Fork/App\"}}}}"
    turn | grep -E '^(POST|PUT|RESULT|TURN)'
    ```
 

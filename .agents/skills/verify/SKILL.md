@@ -21,9 +21,10 @@ sums() { files | (cd "$REPO" && tr '\n' '\0' | xargs -0 shasum 2> /dev/null); }
 port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 tree() { local p; for p in $(pgrep -P $1); do echo $p; tree $p; done; }
 track() { ps -ww -o pid=,lstart=,command= -p "$( (echo $1; tree $1) | paste -sd, -)" >> "$RUN/procs"; }
-alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
+strays() { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F' >> "$RUN/procs"; }   # runs from this run's folder, but Launch was interrupted before it was recorded
+alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | sort -u | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
 fixture() { cd "$COPY" && HOME=$RUN/home exec node e2e/verify/fixture.ts $FAKE "$RUN/script.json"; }
-bot() { cd "$COPY" && HOME=$RUN/home NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" exec node node_modules/eve/bin/eve.js start --host 127.0.0.1 --port $BOT; }
+bot() { cd "$COPY" && HOME=$RUN/home NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" exec node "$COPY/node_modules/eve/bin/eve.js" start --host 127.0.0.1 --port $BOT; }
 launch() {
   [ -n "$RUN" ] && mkdir -p "$EVIDENCE" "$RUN/home" "$COPY" && : > "$RUN/procs" && echo '{}' > "$RUN/script.json" || return 1
   SUMS=$(sums); files | tar -C "$REPO" -cf - -T - | tar -xf - -C "$COPY" || return 1
@@ -45,7 +46,7 @@ launch; echo " launch $?"
 
 ```sh
 checked() { [ -n "$CHECKED" ] || { echo "STOP: Doctor has not passed" >&2; return 1; }; }
-script() { checked && printf '%s\n' "$1" > "$RUN/script.json"; }
+set_script() { checked && printf '%s\n' "$1" > "$RUN/script.json"; }
 # send EVENT [secret]: sign event.json, deliver it, wait for the turn, print what GitHub and the model saw
 send() {
   checked || return
@@ -60,7 +61,7 @@ event() { curl -s http://127.0.0.1:$FAKE/event | jq -c "${1:-.}" > "$RUN/event.j
 turn() { event; send pull_request; }
 ```
 
-`script` holds the model's tool calls in order (`calls`), fields that replace those of PR #7 of Acme/App (`pull`), and GitHub replies by `"METHOD /path"` (`github`). It is read on every request. An unlisted path answers `[]`. Log lines show the call, the token's repository and access, and the body. `RESULT` lines show what the model got back.
+`set_script` sets the model's tool calls in order (`calls`), fields that replace those of PR #7 of Acme/App (`pull`), and GitHub replies by `"METHOD /path"` (`github`). It is read on every request. An unlisted path answers `[]`. Log lines show the call, the token's repository and access, and the body. `RESULT` lines show what the model got back.
 
 ## Doctor
 
@@ -75,7 +76,7 @@ doctor() { CHECKED=; checks > "$EVIDENCE/doctor.txt" 2>&1 && CHECKED=1; cat "$EV
 doctor
 ```
 
-Expect all four lines. The checks stop at the first that fails, and `script` and `send` refuse to run until all have passed.
+Expect all four lines. The checks stop at the first that fails, and `set_script` and `send` refuse to run until all have passed.
 
 ## Drive
 
@@ -88,13 +89,13 @@ Expect all four lines. The checks stop at the first that fails, and `script` and
 ## Clean up
 
 ```sh
-alive | xargs kill 2> /dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(alive)" ] && break; sleep 0.5; done
+strays; alive | xargs kill 2> /dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(alive)" ] && break; sleep 0.5; done
 alive | xargs kill -9 2> /dev/null; sleep 0.2; [ -z "$(alive)" ] && echo "all processes stopped"
 lsof -nP -iTCP:$FAKE,$BOT -sTCP:LISTEN || echo "ports free"
 rm -rf "${RUN:?}"; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
 ```
 
-Expect `all processes stopped` and `ports free`. This also works after a crash: `$RUN/procs` lists every process that Launch started.
+Expect `all processes stopped` and `ports free`. This also works after a crash: it stops the processes in `$RUN/procs` and any other that runs from `$RUN`.
 
 ## Report
 
