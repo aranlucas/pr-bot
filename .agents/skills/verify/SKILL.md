@@ -11,36 +11,44 @@ No credentials are needed. `e2e/support/offline-fetch.ts` sends GitHub calls to 
 
 ## Launch
 
-Run from the repository root, in one zsh or bash shell. The run builds a copy of your working tree, without ignored files such as `.env.local`. Your own `.eve` sessions and `.output` stay untouched, and two runs can go side by side.
+Run from the repository root, in one zsh or bash shell. The run builds a copy of your working tree, without ignored files such as `.env.local`, and installs it with a temporary home folder. The checkout, your pnpm store and your settings stay untouched, and two runs can go side by side.
 
 ```sh
-EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d); COPY=$RUN/app; mkdir -p "$EVIDENCE" "$RUN/home"
+REPO=$PWD; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d); COPY=$RUN/app CHECKED=
+iso() { env -u PNPM_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME HOME="${RUN:?}/home" "$@" < /dev/null; }
+files() { (cd "$REPO" && comm -23 <(git ls-files -co --exclude-standard | sort -u) <(git ls-files -d | sort -u)); }
+sums() { files | (cd "$REPO" && tr '\n' '\0' | xargs -0 shasum 2> /dev/null); }
 port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
-FAKE=$(port); BOT=$(port)
-export GITHUB_FIXTURE_URL=http://127.0.0.1:$FAKE FREELLM_API_BASE_URL=http://127.0.0.1:$FAKE/v1 FREELLM_API_KEY=verify-model
-export GITHUB_APP_ID=123 GITHUB_WEBHOOK_SECRET=verify-secret GITHUB_APP_PRIVATE_KEY="$(openssl genrsa -traditional 2048 2>/dev/null)"
-export SANDBOX_ENABLED=false EVE_TELEMETRY_DISABLED=1 SENTRY_DSN= CONTEXT7_API_KEY=
+tree() { local p; for p in $(pgrep -P $1); do echo $p; tree $p; done; }
+track() { ps -ww -o pid=,lstart=,command= -p "$( (echo $1; tree $1) | paste -sd, -)" >> "$RUN/procs"; }
+alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
 fixture() { cd "$COPY" && HOME=$RUN/home exec node e2e/verify/fixture.ts $FAKE "$RUN/script.json"; }
 bot() { cd "$COPY" && HOME=$RUN/home NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" exec node node_modules/eve/bin/eve.js start --host 127.0.0.1 --port $BOT; }
 launch() {
-  echo '{}' > "$RUN/script.json"
-  GIT_INDEX_FILE=$RUN/index git add -A && GIT_INDEX_FILE=$RUN/index git checkout-index -a --prefix="$COPY/" && TREE=$(GIT_INDEX_FILE=$RUN/index git write-tree) &&
-    (cd "$COPY" && pnpm install --frozen-lockfile && HOME=$RUN/home node_modules/.bin/eve build --skip-sandbox-prewarm) > "$EVIDENCE/build.log" 2>&1 || return 1
+  [ -n "$RUN" ] && mkdir -p "$EVIDENCE" "$RUN/home" "$COPY" && : > "$RUN/procs" && echo '{}' > "$RUN/script.json" || return 1
+  SUMS=$(sums); files | tar -C "$REPO" -cf - -T - | tar -xf - -C "$COPY" || return 1
+  export SANDBOX_ENABLED=false EVE_TELEMETRY_DISABLED=1 SENTRY_DSN= CONTEXT7_API_KEY= FREELLM_API_KEY=verify-model
+  export GITHUB_APP_ID=123 GITHUB_WEBHOOK_SECRET=verify-secret GITHUB_APP_PRIVATE_KEY="$(openssl genrsa -traditional 2048 2> /dev/null)"
+  (cd "$COPY" && iso pnpm install --frozen-lockfile && iso node_modules/.bin/eve build --skip-sandbox-prewarm) > "$EVIDENCE/build.log" 2>&1 || return 1
+  FAKE=$(port); BOT=$(port); export GITHUB_FIXTURE_URL=http://127.0.0.1:$FAKE FREELLM_API_BASE_URL=http://127.0.0.1:$FAKE/v1
   fixture > "$EVIDENCE/github.log" 2>&1 < /dev/null & FIXTURE=$!
   bot > "$EVIDENCE/eve.log" 2>&1 < /dev/null & EVE=$!
-  curl -sf --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:$BOT/eve/v1/health
+  curl -sf --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:$BOT/eve/v1/health; local answer=$?
+  track $FIXTURE; track $EVE; return $answer
 }
 launch; echo " launch $?"
 ```
 
-`"ok":true` and `launch 0` mean the bot takes webhooks. If not, read `build.log` and `eve.log` in `$EVIDENCE` and stop. After changing `agent/`, clean up and launch again.
+`"ok":true` and `launch 0` mean something answers; Doctor proves that it is this bot. If not, read `build.log` and `eve.log` in `$EVIDENCE`, clean up and stop. After changing `agent/`, clean up and launch again.
 
 ## Helpers
 
 ```sh
-script() { printf '%s\n' "$1" > "$RUN/script.json"; }
+checked() { [ -n "$CHECKED" ] || { echo "STOP: Doctor has not passed" >&2; return 1; }; }
+script() { checked && printf '%s\n' "$1" > "$RUN/script.json"; }
 # send EVENT [secret]: sign event.json, deliver it, wait for the turn, print what GitHub and the model saw
 send() {
+  checked || return
   local before=$(wc -l < "$EVIDENCE/github.log") i
   curl -s -o /dev/null -w 'webhook %{http_code}\n' -H 'content-type: application/json' -H "x-github-event: $1" -H "x-github-delivery: $(uuidgen)" \
     -H "x-hub-signature-256: sha256=$(openssl dgst -sha256 -hmac "${2:-verify-secret}" -r < "$RUN/event.json" | cut -d' ' -f1)" \
@@ -57,13 +65,17 @@ turn() { event; send pull_request; }
 ## Doctor
 
 ```sh
-kill -0 $FIXTURE && [ "$(lsof -nP -t -iTCP:$FAKE -sTCP:LISTEN)" = $FIXTURE ] && echo "fake GitHub is ours"
-SERVER=$(pgrep -P $EVE) && [ "$(lsof -nP -t -iTCP:$BOT -sTCP:LISTEN)" = "$SERVER" ] && echo "bot is ours"
-GIT_INDEX_FILE=$RUN/index git add -A && GIT_INDEX_FILE=$RUN/index git diff --cached --quiet $TREE -- agent e2e package.json pnpm-lock.yaml && echo "build is current"
-NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" node -e 'fetch("https://example.com").then(() => console.log("ONLINE"), (e) => console.log(e.message, JSON.stringify(process.env.SENTRY_DSN)))'
+checks() {
+  [ "$(lsof -nP -t -iTCP:$FAKE -sTCP:LISTEN)" = $FIXTURE ] && echo "fake GitHub is ours" &&
+    [ "$(lsof -nP -t -iTCP:$BOT -sTCP:LISTEN)" = "$(pgrep -P $EVE)" ] && echo "bot is ours" &&
+    [ -n "$SUMS" ] && [ "$SUMS" = "$(sums)" ] && echo "build is current" &&
+    [ "$(NODE_OPTIONS="--import $COPY/e2e/support/offline-fetch.ts" node -e 'fetch("https://example.com").catch((e) => console.log(e.message, JSON.stringify(process.env.SENTRY_DSN)))')" = 'Blocked outside request to example.com ""' ] && echo "outside calls are refused, Sentry is off"
+}
+doctor() { CHECKED=; checks > "$EVIDENCE/doctor.txt" 2>&1 && CHECKED=1; cat "$EVIDENCE/doctor.txt"; [ -n "$CHECKED" ] || { echo "STOP: Doctor failed"; return 1; }; }
+doctor
 ```
 
-Expect the three lines, then `Blocked outside request to example.com ""`. If one is missing, do not send webhooks.
+Expect all four lines. The checks stop at the first that fails, and `script` and `send` refuse to run until all have passed.
 
 ## Drive
 
@@ -76,10 +88,13 @@ Expect the three lines, then `Blocked outside request to example.com ""`. If one
 ## Clean up
 
 ```sh
-kill $EVE; wait $EVE; kill $FIXTURE; wait $FIXTURE
+alive | xargs kill 2> /dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(alive)" ] && break; sleep 0.5; done
+alive | xargs kill -9 2> /dev/null; sleep 0.2; [ -z "$(alive)" ] && echo "all processes stopped"
 lsof -nP -iTCP:$FAKE,$BOT -sTCP:LISTEN || echo "ports free"
 rm -rf "${RUN:?}"; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
 ```
+
+Expect `all processes stopped` and `ports free`. This also works after a crash: `$RUN/procs` lists every process that Launch started.
 
 ## Report
 
