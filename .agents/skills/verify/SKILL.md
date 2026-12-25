@@ -14,7 +14,7 @@ No credentials are needed. `e2e/support/offline-fetch.ts` sends GitHub calls to 
 Run from the repository root, in one zsh or bash shell. The run builds a copy of your working tree, without ignored files such as `.env.local`, and installs it with a temporary home folder. The checkout, your pnpm store and your settings stay untouched, and two runs can go side by side.
 
 ```sh
-REPO=$PWD; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d); COPY=$RUN/app CHECKED=
+REPO=$PWD; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d) && : > "$RUN/.verify-run" || RUN=; COPY=$RUN/app CHECKED=
 iso() { env -u PNPM_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME HOME="${RUN:?}/home" "$@" < /dev/null; }
 files() { (cd "$REPO" && comm -23 <(git ls-files -co --exclude-standard | sort -u) <(git ls-files -d | sort -u)); }
 sums() { files | (cd "$REPO" && tr '\n' '\0' | xargs -0 shasum 2> /dev/null); }
@@ -92,7 +92,7 @@ Expect all four lines. The checks stop at the first that fails, and `set_script`
 strays; alive | xargs kill 2> /dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(alive)" ] && break; sleep 0.5; done
 alive | xargs kill -9 2> /dev/null; sleep 0.2; [ -z "$(alive)" ] && echo "all processes stopped"
 lsof -nP -iTCP:$FAKE,$BOT -sTCP:LISTEN || echo "ports free"
-rm -rf "${RUN:?}"; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
+[ -f "${RUN:?}/.verify-run" ] && rm -rf "$RUN"; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
 ```
 
 Expect `all processes stopped` and `ports free`. This also works after a crash: it stops the processes in `$RUN/procs` and any other that runs from `$RUN`.
