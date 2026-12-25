@@ -9,7 +9,7 @@
 ## Baseline preconditions
 
 - Launch, Helpers and Doctor in [SKILL.md](../SKILL.md) have passed in this shell.
-- Each step sets its own `script`, so the files run in any order and can be repeated.
+- Each step calls `set_script` itself, so the files run in any order and can be repeated.
 
 ## Proof rules
 
