@@ -3,7 +3,7 @@ import { assert, expect, test, vi } from "vitest";
 test.each([
   {
     baseURL: undefined,
-    expectedURL: "https://freellmapi-production-1175.up.railway.app/mcp",
+    expectedURL: "https://llm.lucasarango.space/mcp",
   },
   {
     baseURL: "http://localhost:3001/v1/",

@@ -158,7 +158,7 @@ describe.each([
   {
     provider: "FreeLLMAPI",
     baseURL: undefined,
-    expectedURL: "https://freellmapi-production-1175.up.railway.app/v1/chat/completions",
+    expectedURL: "https://llm.lucasarango.space/v1/chat/completions",
   },
   {
     provider: "OpenRouter",

@@ -4,6 +4,8 @@
 
 An [Eve](https://eve.dev/docs) agent that reviews GitHub pull requests, posts findings, commits localized fixes, and merges eligible changes. It runs as a GitHub App on Vercel. Repository metadata and patches go to the configured model service; public documentation searches must exclude private code and PR text.
 
+![A small inspection arm examines changes where two branches meet.](docs/images/cover.jpg)
+
 ## Development
 
 Use the Node.js version in `.node-version` and the pnpm version in `package.json`.
