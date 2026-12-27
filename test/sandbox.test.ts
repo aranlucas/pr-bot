@@ -1,36 +1,6 @@
 import { assert, beforeEach, expect, test, vi } from "vitest";
 import type { GitHubEventContext } from "eve/channels/github";
-import { eventPosition, unexpected } from "./fixtures.js";
-
-function githubContext(react: GitHubEventContext["thread"]["react"]): GitHubEventContext {
-  const repository = { id: 123, fullName: "Acme/App", name: "App", owner: "Acme", private: false };
-
-  return {
-    conversation: { kind: "pull_request", issueNumber: 7, pullRequestNumber: 7 },
-    repository,
-    github: { installationId: 99, repository, request: unexpected },
-    thread: { kind: "pull_request", post: unexpected, react },
-    state: {
-      baseRef: null,
-      baseSha: null,
-      checkoutPath: null,
-      conversationKind: "pull_request",
-      defaultBranch: null,
-      headRef: null,
-      headSha: "head",
-      installationId: 99,
-      issueNumber: 7,
-      owner: "Acme",
-      pullRequestNumber: 7,
-      repo: "App",
-      repositoryId: 123,
-      reviewCommentId: null,
-      reviewThreadRootCommentId: null,
-      triggeringCommentId: null,
-      triggeringUserLogin: null,
-    },
-  };
-}
+import { eventPosition, githubContext, unexpected } from "./fixtures.js";
 
 beforeEach(() => {
   vi.resetModules();
@@ -82,7 +52,7 @@ test("disabled sandbox attempts a reaction and proceeds if GitHub rejects it", a
 
   const start = githubEvents["turn.started"];
   assert.isDefined(start);
-  const channel = githubContext(react);
+  const channel = githubContext("pull_request", { react });
 
   // `getSandbox` throws, so this also proves the override skips the checkout.
   await start(
@@ -104,4 +74,16 @@ test("disabled sandbox attempts a reaction and proceeds if GitHub rejects it", a
 
   assert.deepEqual(react.mock.calls, [["eyes"]]);
   assert.strictEqual(channel.state.checkoutPath, null);
+});
+
+test("importing the GitHub and FreeLLM modules works when validation is skipped without credentials", async () => {
+  vi.stubEnv("SKIP_ENV_VALIDATION", "1");
+  vi.stubEnv("GITHUB_APP_ID", "");
+  vi.stubEnv("FREELLM_API_BASE_URL", "");
+  vi.resetModules();
+
+  await expect(import("../agent/lib/github.js")).resolves.toBeDefined();
+  const { default: connection } = await import("../agent/connections/freellm.js");
+
+  expect(JSON.stringify(connection)).toContain("/mcp");
 });

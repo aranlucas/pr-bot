@@ -1,7 +1,7 @@
 import { assert, describe, test, vi } from "vitest";
 import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
 import githubMount from "../agent/extensions/github.js";
-import { mountedTools, unexpected } from "./fixtures.js";
+import { mountedTools, tokenReply, unexpected } from "./fixtures.js";
 
 const commentWrites = ["updatePullRequestComment", "deletePullRequestComment"] as const;
 
@@ -213,14 +213,7 @@ describe("createOrUpdateFile", () => {
       const authorization = new Headers(init?.headers).get("authorization");
 
       if (url.pathname === "/app/installations/31/access_tokens") {
-        return Promise.resolve(
-          Response.json({
-            token: "write-policy-token",
-            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-            permissions: {},
-            repository_selection: "selected",
-          }),
-        );
+        return Promise.resolve(tokenReply("write-policy-token"));
       }
 
       if (url.pathname === "/repos/Acme/App/pulls/7") {
@@ -372,14 +365,7 @@ describe.each(commentWrites)("%s", (tool) => {
       }
 
       if (url.pathname === "/app/installations/31/access_tokens") {
-        return Promise.resolve(
-          Response.json({
-            token: "write-policy-token",
-            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-            permissions: {},
-            repository_selection: "selected",
-          }),
-        );
+        return Promise.resolve(tokenReply("write-policy-token"));
       }
 
       if (url.pathname === "/repos/Acme/App/issues/comments/55") {

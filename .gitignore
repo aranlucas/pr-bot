@@ -6,7 +6,6 @@ node_modules/
 # Local credentials and configuration
 .env
 .env.*
-!.env.example
 
 # Generated Eve and Vercel output
 .eve/

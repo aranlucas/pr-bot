@@ -126,19 +126,21 @@ export default githubChannel({
     }
 
     if (ctx.conversation.pullRequestNumber !== null) {
-      try {
-        automaticReview.pick({ state: true, merged: true, draft: true }).parse(
-          await executeGithubEveTool(
-            "getPullRequest",
-            {
-              owner: ctx.repository.owner,
-              repo: ctx.repository.name,
-              pullNumber: ctx.conversation.pullRequestNumber,
-            },
-            { token: () => inboundToken(ctx) },
-          ),
-        );
-      } catch {
+      // A failed read propagates like the automatic path's reads, so it is logged; only a PR that is
+      // closed, merged or draft is dropped quietly.
+      const current = automaticReview.pick({ state: true, merged: true, draft: true }).safeParse(
+        await executeGithubEveTool(
+          "getPullRequest",
+          {
+            owner: ctx.repository.owner,
+            repo: ctx.repository.name,
+            pullNumber: ctx.conversation.pullRequestNumber,
+          },
+          { token: () => inboundToken(ctx) },
+        ),
+      );
+
+      if (!current.success) {
         return null;
       }
     }

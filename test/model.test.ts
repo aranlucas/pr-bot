@@ -236,17 +236,14 @@ describe.each([
       const chunks = [
         {
           ...metadata,
-          object: "chat.completion.chunk",
           choices: [{ index: 0, delta: message, finish_reason: null }],
         },
         {
           ...metadata,
-          object: "chat.completion.chunk",
           choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
         },
         {
           ...metadata,
-          object: "chat.completion.chunk",
           choices: [],
           usage,
         },

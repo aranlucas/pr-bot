@@ -11,16 +11,14 @@ export interface PullRequestTarget {
   pullNumber: number;
 }
 
+const positiveId = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive());
+
 const invocation = z.object({
   authenticator: z.literal("github-webhook"),
   attributes: z.object({
     conversation_kind: z.enum(["pull_request", "review_thread"]),
     repository: z.string().regex(/^[^/]+\/[^/]+$/),
-    pull_request_number: z
-      .string()
-      .regex(/^\d+$/)
-      .transform(Number)
-      .pipe(z.number().int().positive()),
+    pull_request_number: positiveId,
   }),
 });
 
@@ -41,8 +39,6 @@ export interface SignedRepository {
   installationId: number;
   repositoryId: number;
 }
-
-const positiveId = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive());
 
 const signedInvocation = z.object({
   authenticator: z.literal("github-webhook"),

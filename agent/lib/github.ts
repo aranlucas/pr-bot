@@ -5,10 +5,17 @@ import { z } from "zod";
 import { env } from "@/env";
 import { signedRepository, type SignedRepository } from "@/github-context";
 
-const auth = createAppAuth({
-  appId: env.GITHUB_APP_ID,
-  privateKey: env.GITHUB_APP_PRIVATE_KEY,
-});
+// Built on first use so that importing this module works when SKIP_ENV_VALIDATION leaves the App credentials unset.
+let appAuth: ReturnType<typeof createAppAuth> | undefined;
+
+function getAppAuth() {
+  appAuth ??= createAppAuth({
+    appId: env.GITHUB_APP_ID,
+    privateKey: env.GITHUB_APP_PRIVATE_KEY,
+  });
+
+  return appAuth;
+}
 
 const appIdentity = z.object({ slug: z.string().regex(/^[a-z0-9-]+$/iu) });
 
@@ -17,7 +24,7 @@ let botLogin: Promise<string> | undefined;
 // SDK 1.25 identifies an App only from a user token. Use its public
 // Octokit client with App auth, independently of the channel's mention alias.
 async function fetchBotLogin(): Promise<string> {
-  const { token } = await auth({ type: "app" });
+  const { token } = await getAppAuth()({ type: "app" });
   const { data } = await createOctokit(token).rest.apps.getAuthenticated();
   const { slug } = appIdentity.parse(data);
 
@@ -72,7 +79,7 @@ export async function signedToken(
     throw new Error("A signed GitHub invocation is required.");
   }
 
-  const { token } = await auth({
+  const { token } = await getAppAuth()({
     type: "installation",
     installationId: repository.installationId,
     repositoryIds: [repository.repositoryId],

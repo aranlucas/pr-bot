@@ -12,7 +12,7 @@ import type DisableAutoMerge from "../agent/tools/disable-auto-merge.js";
 import type PublishReview from "../agent/tools/publish-pull-request-review.js";
 import type MergeReviewedPullRequest from "../agent/tools/merge-reviewed-pull-request.js";
 import type { approveMerge as ApproveMerge } from "../agent/lib/merge-policy.js";
-import { unusedToolContext } from "./fixtures.js";
+import { signedAuth, tokenReply, unusedToolContext } from "./fixtures.js";
 
 let mergeAssessment: typeof MergeAssessment;
 
@@ -71,18 +71,7 @@ const ctx: ToolContext = {
     turn: { id: "turn", sequence: 1 },
     auth: {
       initiator: null,
-      current: {
-        authenticator: "github-webhook",
-        principalId: "github:1",
-        principalType: "user",
-        attributes: {
-          repository: "policy/app",
-          conversation_kind: "pull_request",
-          pull_request_number: "42",
-          installation_id: "99",
-          repository_id: "123",
-        },
-      },
+      current: signedAuth({ repository: "policy/app", installationId: "99" }),
     },
   },
   ...unusedToolContext,
@@ -252,14 +241,7 @@ function fixture() {
         })
         .parse(JSON.parse(z.string().parse(init?.body)));
 
-      return Promise.resolve(
-        Response.json({
-          token: `policy-${scope.permissions.contents}-token`,
-          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-          permissions: {},
-          repository_selection: "all",
-        }),
-      );
+      return Promise.resolve(tokenReply(`policy-${scope.permissions.contents}-token`));
     }
 
     assert.strictEqual(

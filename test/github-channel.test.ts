@@ -1,13 +1,9 @@
 import { createHmac } from "node:crypto";
 import { assert, beforeEach, describe, test, vi } from "vitest";
 import type { ChannelSendOptions, RouteHandlerArgs } from "eve/channels";
-import type {
-  GitHubChannelState,
-  GitHubConversationKind,
-  GitHubEventContext,
-} from "eve/channels/github";
+import type { GitHubChannelState, GitHubConversationKind } from "eve/channels/github";
 import initialChannel, { githubEvents } from "../agent/channels/github.js";
-import { eventPosition, receipt, unexpected } from "./fixtures.js";
+import { eventPosition, githubContext, receipt, tokenReply, unexpected } from "./fixtures.js";
 
 let channel = initialChannel;
 
@@ -48,7 +44,7 @@ function mention(body: string, association: string | null = "OWNER") {
   };
 }
 
-function prMentionEvent(association: string | null) {
+function prMentionEvent(association: string | null, text = "@aranlucas-pr-bot review") {
   return JSON.stringify({
     ...envelope,
     action: "created",
@@ -56,7 +52,7 @@ function prMentionEvent(association: string | null) {
       number: 7,
       pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
     },
-    comment: mention("@aranlucas-pr-bot review", association),
+    comment: mention(text, association),
   });
 }
 
@@ -115,39 +111,7 @@ test.each([
   async ({ kind, message, posted }) => {
     const post = vi.fn().mockResolvedValue({ id: 1 });
 
-    const context: GitHubEventContext = {
-      conversation: {
-        kind,
-        issueNumber: kind === "issue" ? 7 : null,
-        pullRequestNumber: kind === "issue" ? null : 7,
-      },
-      repository: { id: 123, fullName: "Acme/App", name: "App", owner: "Acme", private: false },
-      github: {
-        installationId: 99,
-        repository: { id: 123, fullName: "Acme/App", name: "App", owner: "Acme", private: false },
-        request: unexpected,
-      },
-      thread: { kind, post, react: unexpected },
-      state: {
-        baseRef: null,
-        baseSha: null,
-        checkoutPath: null,
-        conversationKind: kind,
-        defaultBranch: null,
-        headRef: null,
-        headSha: null,
-        installationId: 99,
-        issueNumber: kind === "issue" ? 7 : null,
-        owner: "Acme",
-        pullRequestNumber: kind === "issue" ? null : 7,
-        repo: "App",
-        repositoryId: 123,
-        reviewCommentId: null,
-        reviewThreadRootCommentId: null,
-        triggeringCommentId: null,
-        triggeringUserLogin: null,
-      },
-    };
+    const context = githubContext(kind, { post });
 
     const completed = githubEvents["content.completed"];
     assert.isDefined(completed);
@@ -210,8 +174,8 @@ function fixture() {
   const route =
     channel.routes.find((candidate) => candidate.transport !== "websocket") ?? unexpected();
 
-  async function dispatch(name: string, body: string) {
-    const signature = `sha256=${createHmac("sha256", "secret").update(body).digest("hex")}`;
+  async function dispatch(name: string, body: string, secret = "secret") {
+    const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
     const response = await route.handler(
       new Request("https://example.com/eve/v1/github", {
@@ -235,6 +199,26 @@ function fixture() {
   return { dispatch, deliveries };
 }
 
+/** Replaces the /reviews reply; the returned spy counts those reads. */
+function stubReviews(reviews: unknown[]) {
+  const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
+  assert.ok(fetch);
+  const read = vi.fn();
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+
+    if (!url.pathname.endsWith("/reviews")) {
+      return fetch(input, init);
+    }
+
+    read();
+
+    return Promise.resolve(Response.json(reviews));
+  });
+
+  return read;
+}
+
 describe("native GitHub webhook integration", () => {
   beforeEach(async () => {
     vi.resetModules();
@@ -245,15 +229,8 @@ describe("native GitHub webhook integration", () => {
       switch (path) {
         case "/app":
           return Promise.resolve(Response.json({ id: 5335315, slug: "patchling-pr" }));
-        case "/repos/Acme/App/installation":
-          return Promise.resolve(Response.json({ id: 99 }));
         case "/app/installations/99/access_tokens":
-          return Promise.resolve(
-            Response.json({
-              token: "installation-token",
-              expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-            }),
-          );
+          return Promise.resolve(tokenReply("installation-token"));
         case "/repos/Acme/App/pulls/7":
           return Promise.resolve(
             Response.json({
@@ -277,6 +254,70 @@ describe("native GitHub webhook integration", () => {
           throw new Error(`Unexpected GitHub API request: ${path}`);
       }
     });
+  });
+
+  test("a signed PR webhook needs the right key and a trusted author, and one review per head", async () => {
+    const f = fixture();
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
+    assert.ok(fetch);
+    // This App and its review login differ from the shared fixture's.
+    let reviewed = false;
+    let head = "head";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+
+      if (pathname === "/app") {
+        return Response.json({ id: 5335315, slug: "fixture-pr" });
+      }
+
+      if (pathname.endsWith("/reviews")) {
+        return Response.json(
+          reviewed
+            ? [
+                {
+                  ...submittedReview,
+                  user: { login: "fixture-pr[bot]" },
+                  state: "COMMENTED",
+                },
+              ]
+            : [],
+        );
+      }
+
+      const response = await fetch(input, init);
+
+      return pathname.endsWith("/pulls/7")
+        ? Response.json({ ...(await response.json()), head: { sha: head } })
+        : response;
+    });
+
+    const body = automaticEvent();
+
+    assert.strictEqual((await f.dispatch("pull_request", body, "forged")).status, 401);
+    assert.lengthOf(f.deliveries, 0);
+
+    const stranger = automaticEvent({ author_association: "NONE" });
+    assert.strictEqual((await f.dispatch("pull_request", stranger)).status, 200);
+    assert.lengthOf(f.deliveries, 0);
+
+    assert.strictEqual((await f.dispatch("pull_request", body)).status, 200);
+    assert.lengthOf(f.deliveries, 1);
+    assert.strictEqual(f.deliveries[0].address, "repo:123:pull:7");
+    assert.strictEqual(f.deliveries[0].options.auth?.attributes?.installation_id, "99");
+    assert.ok(
+      f.deliveries[0].options.context?.some((entry) => entry.includes("+export const enabled")),
+    );
+
+    // The App's own COMMENTED review at this head suppresses a replay.
+    reviewed = true;
+    assert.strictEqual((await f.dispatch("pull_request", body)).status, 200);
+    assert.lengthOf(f.deliveries, 1);
+
+    // With the review cleared, only the stale head can stop the unchanged body.
+    reviewed = false;
+    head = "next-head";
+    assert.strictEqual((await f.dispatch("pull_request", body)).status, 200);
+    assert.lengthOf(f.deliveries, 1);
   });
 
   test("completed check runs and check suites do not start a turn", async () => {
@@ -306,15 +347,7 @@ describe("native GitHub webhook integration", () => {
 
   test("submitted bot change requests suppress automatic review for the same head", async () => {
     const f = fixture();
-    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
-    assert.ok(fetch);
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
-
-      return url.pathname.endsWith("/reviews")
-        ? Promise.resolve(Response.json([{ ...submittedReview, state: "CHANGES_REQUESTED" }]))
-        : fetch(input, init);
-    });
+    stubReviews([{ ...submittedReview, state: "CHANGES_REQUESTED" }]);
 
     const response = await f.dispatch("pull_request", automaticEvent());
 
@@ -331,15 +364,7 @@ describe("native GitHub webhook integration", () => {
     { ...submittedReview, state: "DISMISSED" },
   ])("an unrelated or unsubmitted review still permits an automatic review: %j", async (review) => {
     const f = fixture();
-    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
-    assert.ok(fetch);
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
-
-      return url.pathname.endsWith("/reviews")
-        ? Promise.resolve(Response.json([review]))
-        : fetch(input, init);
-    });
+    stubReviews([review]);
 
     await f.dispatch("pull_request", automaticEvent());
 
@@ -456,35 +481,11 @@ describe("native GitHub webhook integration", () => {
 
   test("an explicit review request can reassess a head with a completed bot review", async () => {
     const f = fixture();
-    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
-    assert.ok(fetch);
-    const reviewRead = vi.fn();
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
-
-      if (url.pathname.endsWith("/reviews")) {
-        reviewRead();
-
-        return Promise.resolve(Response.json([submittedReview]));
-      }
-
-      return fetch(input, init);
-    });
+    const reviewRead = stubReviews([submittedReview]);
 
     await f.dispatch("pull_request", automaticEvent());
     assert.lengthOf(f.deliveries, 0);
-    await f.dispatch(
-      "issue_comment",
-      JSON.stringify({
-        ...envelope,
-        action: "created",
-        issue: {
-          number: 7,
-          pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
-        },
-        comment: mention("@aranlucas-pr-bot review again"),
-      }),
-    );
+    await f.dispatch("issue_comment", prMentionEvent("OWNER", "@aranlucas-pr-bot review again"));
 
     assert.lengthOf(f.deliveries, 1);
     assert.strictEqual(reviewRead.mock.calls.length, 1);
@@ -614,14 +615,42 @@ describe("native GitHub webhook integration", () => {
     assert.lengthOf(vi.mocked(globalThis.fetch).mock.calls, 0);
   });
 
-  test("a trusted mention can still request a review of a stranger's PR", async () => {
+  test("a GitHub failure while checking the PR for a mention is reported, not dropped silently", async () => {
     const f = fixture();
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
+    assert.ok(fetch);
+    const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
 
-    await f.dispatch("pull_request", automaticEvent({ author_association: "NONE" }));
-    assert.lengthOf(f.deliveries, 0);
+      return url.pathname.endsWith("/pulls/7")
+        ? Promise.resolve(Response.json({ message: "Not found" }, { status: 404 }))
+        : fetch(input, init);
+    });
+
     await f.dispatch("issue_comment", prMentionEvent("OWNER"));
 
-    assert.lengthOf(f.deliveries, 1);
+    assert.lengthOf(f.deliveries, 0);
+    assert.isAbove(diagnostic.mock.calls.length, 0);
+  });
+
+  test("a mention cannot start a review on a draft PR", async () => {
+    const f = fixture();
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
+    assert.ok(fetch);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      const response = await fetch(input, init);
+
+      return url.pathname.endsWith("/pulls/7")
+        ? Response.json({ ...(await response.json()), draft: true })
+        : response;
+    });
+
+    const response = await f.dispatch("issue_comment", prMentionEvent("OWNER"));
+
+    assert.strictEqual(response.status, 200);
+    assert.lengthOf(f.deliveries, 0);
   });
 
   test("a mention can request a review on a paused PR", async () => {
@@ -696,14 +725,6 @@ describe("native GitHub webhook integration", () => {
     "a mention from author association %s starts no turn and reads nothing",
     async (association) => {
       const f = fixture();
-      const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
-      assert.ok(fetch);
-      const paths: string[] = [];
-      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-        paths.push(new URL(input instanceof Request ? input.url : input.toString()).pathname);
-
-        return fetch(input, init);
-      });
 
       const issueMention = await f.dispatch("issue_comment", prMentionEvent(association));
 
@@ -724,62 +745,7 @@ describe("native GitHub webhook integration", () => {
 
       assert.deepEqual([issueMention.status, threadMention.status], [200, 200]);
       assert.lengthOf(f.deliveries, 0);
-      assert.deepEqual(paths, []);
+      assert.lengthOf(vi.mocked(globalThis.fetch).mock.calls, 0);
     },
   );
-});
-
-test("a mention cannot start a review on a draft PR", async () => {
-  const f = fixture();
-  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
-
-    if (path.endsWith("/installation")) {
-      return Promise.resolve(Response.json({ id: 99 }));
-    }
-
-    if (path.endsWith("/access_tokens")) {
-      return Promise.resolve(
-        Response.json({
-          token: "token",
-          expires_at: new Date(Date.now() + 3600000).toISOString(),
-        }),
-      );
-    }
-
-    if (path.endsWith("/pulls/7")) {
-      return Promise.resolve(
-        Response.json({
-          number: 7,
-          state: "open",
-          merged: false,
-          draft: true,
-          head: { sha: "head" },
-          base: { sha: "base", ref: "main" },
-        }),
-      );
-    }
-
-    if (path.endsWith("/files")) {
-      return Promise.resolve(Response.json([changedFile]));
-    }
-
-    throw new Error(`Unexpected GitHub API request: ${path}`);
-  });
-
-  const response = await f.dispatch(
-    "issue_comment",
-    JSON.stringify({
-      ...envelope,
-      action: "created",
-      issue: {
-        number: 7,
-        pull_request: { url: "https://api.github.com/repos/Acme/App/pulls/7" },
-      },
-      comment: mention("@aranlucas-pr-bot review"),
-    }),
-  );
-
-  assert.strictEqual(response.status, 200);
-  assert.lengthOf(f.deliveries, 0);
 });
