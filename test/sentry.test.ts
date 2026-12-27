@@ -19,7 +19,6 @@ const modelFailure = {
 test("failure events carry only runtime metadata", () => {
   const withContent = {
     ...modelFailure,
-    model: "auto",
     input: { messages: ["secret prompt"] },
     error: { message: "secret provider response" },
   };

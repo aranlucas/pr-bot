@@ -4,7 +4,7 @@ import { approveReview } from "../agent/lib/review-policy.js";
 import { mergeAssessment, mergePolicyVersion } from "../agent/lib/merge-assessment.js";
 import publishReview from "../agent/tools/publish-pull-request-review.js";
 import { z } from "zod";
-import { unusedToolContext } from "./fixtures.js";
+import { signedAuth, tokenReply, unexpected, unusedToolContext } from "./fixtures.js";
 
 const target = { owner: "review-policy", repo: "app", pullNumber: 42 };
 
@@ -14,27 +14,14 @@ const ctx: ApprovalContext = {
     turn: { id: "turn", sequence: 1 },
     auth: {
       initiator: null,
-      current: {
-        authenticator: "github-webhook",
-        principalId: "github:1",
-        principalType: "user",
-        attributes: {
-          repository: "review-policy/app",
-          conversation_kind: "pull_request",
-          pull_request_number: "42",
-          installation_id: "199",
-          repository_id: "123",
-        },
-      },
+      current: signedAuth({ repository: "review-policy/app", installationId: "199" }),
     },
   },
   abortSignal: new AbortController().signal,
   toolInput: { ...target, event: "COMMENT", body: "review" },
   toolName: "publish-pull-request-review",
   callId: "call",
-  getSandbox() {
-    throw new Error("Unexpected sandbox access");
-  },
+  getSandbox: unexpected,
 };
 
 const recorded = {
@@ -87,14 +74,7 @@ function fixture(
     calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
 
     if (url.pathname === "/app/installations/199/access_tokens") {
-      return Promise.resolve(
-        Response.json({
-          token: "test-token",
-          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-          permissions: {},
-          repository_selection: "all",
-        }),
-      );
+      return Promise.resolve(tokenReply("test-token"));
     }
 
     if (url.pathname === "/repos/review-policy/app/pulls/42/reviews") {
@@ -109,11 +89,9 @@ function fixture(
         commit_id: "reviewed-head",
       });
 
-      const { commit_id } = z.object({ commit_id: z.string().optional() }).parse(body);
-
       return Promise.resolve(
         publication?.() ??
-          Response.json({ id: 100, state: "COMMENTED", commit_id: commit_id ?? head.sha }),
+          Response.json({ id: 100, state: "COMMENTED", commit_id: "reviewed-head" }),
       );
     }
 

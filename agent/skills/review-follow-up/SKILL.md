@@ -43,8 +43,6 @@ resolved conversation alone does not establish a fix.
 
 Reply in the original thread and update the bot summary's finding status when
 it changed. Avoid repeating a verification already recorded for this SHA.
-The installed thread-resolution tool cannot select this app's repository
-installation from its thread-only input, so automatic resolution is unavailable.
 Leave GitHub's Resolve conversation action to the author. Verification alone
 does not authorize committing or merging. End the turn.
 

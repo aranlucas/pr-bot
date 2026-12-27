@@ -118,9 +118,6 @@ export function recordMergeAssessment(input: Assessment, ctx: SessionContext) {
   }));
 
   return {
-    policyVersion: mergePolicyVersion,
-    ...target,
-    ...input,
     ...result,
     statusLine: statusLine(input.headSha, result),
   };

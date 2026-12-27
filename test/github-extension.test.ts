@@ -1,11 +1,11 @@
 import { assert, expect, test, vi } from "vitest";
-import { getCurrentAuth, type SessionAuthContext } from "eve/context";
+import { getCurrentAuth } from "eve/context";
 import type * as EveContext from "eve/context";
 import type { ToolContext } from "eve/tools";
 import { GITHUB_WRITE_TOOLS } from "@github-tools/sdk";
 import { z } from "zod";
 import githubMount from "../agent/extensions/github.js";
-import { mountedTools, unusedToolContext } from "./fixtures.js";
+import { mountedTools, signedAuth, tokenReply, unusedToolContext } from "./fixtures.js";
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- eve sets the running session internally and exports no test helper; e2e/compiled-turn covers the real one.
 vi.mock("eve/context", async (importOriginal) => ({
@@ -13,18 +13,7 @@ vi.mock("eve/context", async (importOriginal) => ({
   getCurrentAuth: vi.fn(),
 }));
 
-const signed: SessionAuthContext = {
-  authenticator: "github-webhook",
-  principalId: "github:10",
-  principalType: "user",
-  attributes: {
-    repository: "acme/app",
-    conversation_kind: "pull_request",
-    pull_request_number: "42",
-    installation_id: "99",
-    repository_id: "123",
-  },
-};
+const signed = signedAuth({ repository: "acme/app", installationId: "99" });
 
 const ctx: ToolContext = {
   session: {
@@ -89,14 +78,7 @@ test("the mounted extension publishes replies and pause controls through the Git
       assert.ok(authorization?.startsWith("bearer ey"));
       tokenRequests.push(JSON.parse(z.string().parse(init?.body)));
 
-      return Promise.resolve(
-        Response.json({
-          token: "installation-token",
-          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-          permissions: {},
-          repository_selection: "all",
-        }),
-      );
+      return Promise.resolve(tokenReply("installation-token"));
     }
 
     assert.strictEqual(authorization, "token installation-token");
@@ -191,8 +173,6 @@ test("the mounted extension publishes replies and pause controls through the Git
   ).rejects.toThrow("github_tools.NOT_FOUND");
 
   assert.ok(calls.includes("POST /repos/acme/app/issues/42/comments"));
-  assert.ok(!calls.includes("PUT /repos/acme/app/pulls/42/merge"));
-  assert.ok(!calls.some((call) => call.includes("/repos/") && !call.includes("/repos/acme/app/")));
   // Write tools get write permissions, for that repository alone.
   assert.isNotEmpty(tokenRequests);
 

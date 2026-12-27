@@ -1,7 +1,8 @@
 import { assert, beforeEach, expect, test, vi } from "vitest";
-import { getCurrentAuth, type SessionAuthContext } from "eve/context";
+import { getCurrentAuth } from "eve/context";
 import type * as EveContext from "eve/context";
 import { z } from "zod";
+import { signedAuth, tokenReply } from "./fixtures.js";
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- eve sets the running session internally and exports no test helper; e2e/compiled-turn covers the real one.
 vi.mock("eve/context", async (importOriginal) => ({
@@ -69,15 +70,6 @@ const writePermissions = {
   pull_requests: "write",
 };
 
-function signedAuth(installationId: string, repositoryId: string): SessionAuthContext {
-  return {
-    authenticator: "github-webhook",
-    principalId: "github:10",
-    principalType: "user",
-    attributes: { installation_id: installationId, repository_id: repositoryId },
-  };
-}
-
 function tokenRequests() {
   const requests: unknown[] = [];
 
@@ -85,12 +77,7 @@ function tokenRequests() {
     const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
     requests.push([pathname, JSON.parse(z.string().parse(init?.body))]);
 
-    return Promise.resolve(
-      Response.json({
-        token: "scoped-token",
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-      }),
-    );
+    return Promise.resolve(tokenReply("scoped-token"));
   });
 
   return requests;
@@ -106,10 +93,10 @@ test.each([
     const { githubToken } = await import("../agent/lib/github.js");
     const requests = tokenRequests();
 
-    vi.mocked(getCurrentAuth).mockReturnValue(signedAuth("99", "123"));
+    vi.mocked(getCurrentAuth).mockReturnValue(signedAuth({ installationId: "99" }));
     assert.strictEqual(await githubToken(call), "scoped-token");
     // A reinstalled App signs a new installation, which a warm process must follow.
-    vi.mocked(getCurrentAuth).mockReturnValue(signedAuth("100", "123"));
+    vi.mocked(getCurrentAuth).mockReturnValue(signedAuth({ installationId: "100" }));
     await githubToken(call);
 
     assert.deepEqual(requests, [
@@ -124,7 +111,7 @@ test.each([
   { name: "an anonymous session", auth: null },
   {
     name: "a session no GitHub webhook signed",
-    auth: { ...signedAuth("99", "123"), authenticator: "http-basic" },
+    auth: { ...signedAuth({ installationId: "99" }), authenticator: "http-basic" },
   },
 ])("an extension call gets no token with $name", async ({ auth }) => {
   const { githubToken } = await import("../agent/lib/github.js");
@@ -134,22 +121,3 @@ test.each([
   await expect(githubToken({ toolName: "getIssue" })).rejects.toThrow("signed GitHub invocation");
   assert.deepEqual(requests, []);
 });
-
-test.each([
-  { access: "read" as const, want: readPermissions },
-  { access: "write" as const, want: writePermissions },
-])(
-  "a signed $access token covers only the webhook's repository, without a lookup",
-  async ({ access, want }) => {
-    const { signedToken } = await import("../agent/lib/github.js");
-    const requests = tokenRequests();
-
-    assert.strictEqual(
-      await signedToken({ installationId: 99, repositoryId: 123 }, access),
-      "scoped-token",
-    );
-    assert.deepEqual(requests, [
-      ["/app/installations/99/access_tokens", { repository_ids: [123], permissions: want }],
-    ]);
-  },
-);

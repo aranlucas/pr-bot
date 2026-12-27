@@ -78,14 +78,6 @@ interface Delta {
   tool_calls?: ReturnType<typeof toolCall>[];
 }
 
-/** A promise two fixture requests settle together. */
-function signal() {
-  const target = new EventTarget();
-  const settled = once(target, "settled");
-
-  return { settled, settle: () => target.dispatchEvent(new Event("settled")) };
-}
-
 function toolCall(index: number, name: string, input: ToolInput) {
   return {
     index,
@@ -113,7 +105,7 @@ function stream(response: ServerResponse, delta: Delta, finish: string) {
 function fixtureServer() {
   const requests: GithubRequest[] = [];
   const results = new Map<number, string[]>();
-  const bothStarted = signal();
+  const bothStarted = Promise.withResolvers<void>();
   const started = new Set<number>();
 
   async function github(request: IncomingMessage, response: ServerResponse, path: string) {
@@ -180,10 +172,10 @@ function fixtureServer() {
     started.add(id);
 
     if (started.size === repositories.length) {
-      bothStarted.settle();
+      bothStarted.resolve();
     }
 
-    await bothStarted.settled;
+    await bothStarted.promise;
 
     const other = {
       owner: "Acme",

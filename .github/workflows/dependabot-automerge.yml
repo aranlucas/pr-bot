@@ -58,17 +58,15 @@ jobs:
               return core.info("PR identity, head, or bounded commit count is ineligible.");
             }
             // Inspect the latest run, so an older successful run cannot hide a rerun.
-            for (const workflow of ["ci.yml"]) {
-              const { data } = await github.rest.actions.listWorkflowRuns({
-                ...repo, workflow_id: workflow, event: "pull_request",
-                branch: run.head_branch, head_sha: run.head_sha, per_page: 1,
-              });
-              const latest = data.workflow_runs[0];
-              if (!latest || latest.head_sha !== run.head_sha ||
-                  latest.head_repository?.full_name !== fullName ||
-                  latest.status !== "completed" || latest.conclusion !== "success") {
-                return core.info(`Waiting for a successful latest ${workflow} run at this commit.`);
-              }
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: "ci.yml", event: "pull_request",
+              branch: run.head_branch, head_sha: run.head_sha, per_page: 1,
+            });
+            const latest = data.workflow_runs[0];
+            if (!latest || latest.head_sha !== run.head_sha ||
+                latest.head_repository?.full_name !== fullName ||
+                latest.status !== "completed" || latest.conclusion !== "success") {
+              return core.info("Waiting for a successful latest ci.yml run at this commit.");
             }
             // Require Dependabot as author. GitHub also commits Dependabot updates
             // as web-flow, which counts only with a verified signature.

@@ -27,7 +27,7 @@ pnpm check                  # no secrets needed
 
 ## Configuration
 
-[.env.example](.env.example) lists the variables and [agent/lib/env.ts](agent/lib/env.ts) defines the required ones. Set them for both Production and Preview; builds validate them too.
+[.env.schema](.env.schema) lists the variables and [agent/lib/env.ts](agent/lib/env.ts) defines the required ones. Set them for both Production and Preview; builds validate them too.
 
 - **FreeLLMAPI:** set **Min context window** to **128k** to match the agent's 131,072-token window, and change both together. For web search, enable **MCP server** under **Keys → Agent compatibility**, add a search provider key, and enable its engine under **Models → Search**.
 - **Sandbox:** `SANDBOX_ENABLED=true` gives reviews a checkout and shell/file tools in a Vercel Sandbox. Use the same value at build and runtime, and redeploy after changing it. The flag does not control build snapshot preparation or billing.

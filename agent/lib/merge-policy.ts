@@ -6,10 +6,10 @@ import { githubBotLogin, sessionToken } from "@/github";
 import { currentPullRequest, pausedLabel, samePullRequest } from "@/github-context";
 import { currentMergeAssessment } from "@/merge-assessment";
 
-const mergeInput = z.object({
-  owner: z.string(),
-  repo: z.string(),
-  pullNumber: z.number(),
+export const mergeInput = z.object({
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+  pullNumber: z.number().int().positive(),
   mergeMethod: z.literal("squash"),
 });
 
