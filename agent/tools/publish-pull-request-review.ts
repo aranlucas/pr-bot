@@ -4,6 +4,12 @@ import { z } from "zod";
 import { sessionToken } from "@/github";
 import { approveReview, reviewTarget } from "@/review-policy";
 
+const expectedState = {
+  APPROVE: "APPROVED",
+  COMMENT: "COMMENTED",
+  REQUEST_CHANGES: "CHANGES_REQUESTED",
+} as const;
+
 const reviewResponse = z.object({
   id: z.number(),
   state: z.string(),
@@ -59,8 +65,8 @@ export default defineTool({
 
       const review = reviewResponse.parse(data);
 
-      if (review.commit_id !== decision.headSha) {
-        throw new Error("Review confirmation names a different commit.");
+      if (review.commit_id !== decision.headSha || review.state !== expectedState[event]) {
+        throw new Error("Review confirmation does not match the assessed commit and event.");
       }
 
       return review;
