@@ -65,6 +65,7 @@ function fixture(
   status = 200,
   pushAfterRead = false,
   publication?: () => Response,
+  event = "COMMENT",
 ) {
   const calls: string[] = [];
   let head = pr.head ?? freshPr.head;
@@ -83,7 +84,7 @@ function fixture(
       assert.strictEqual(new Headers(init?.headers).get("authorization"), "token test-token");
       const body: unknown = JSON.parse(z.string().parse(init?.body));
       assert.deepEqual(body, {
-        event: "COMMENT",
+        event,
         body: "One concrete defect.",
         comments: [finding],
         commit_id: "reviewed-head",
@@ -168,9 +169,9 @@ test("unsigned and cancelled invocations cannot publish", async () => {
   assert.strictEqual(fetch.mock.calls.length, 0);
 });
 
-function publish() {
+function publish(event: "COMMENT" | "REQUEST_CHANGES" = "COMMENT") {
   return publishReview.execute(
-    { ...target, event: "COMMENT", body: "One concrete defect.", comments: [finding] },
+    { ...target, event, body: "One concrete defect.", comments: [finding] },
     {
       ...unusedToolContext,
       ...ctx,
@@ -195,10 +196,28 @@ test("a push after the freshness read cannot redirect inline findings to the new
   );
 });
 
+test("a change request is confirmed by CHANGES_REQUESTED on the reviewed commit", async () => {
+  const review = { id: 100, state: "CHANGES_REQUESTED", commit_id: "reviewed-head" };
+  fixture(freshPr, 200, false, () => Response.json(review), "REQUEST_CHANGES");
+  assert.deepEqual(await publish("REQUEST_CHANGES"), review);
+});
+
 test.each([
+  [
+    "a pending state",
+    () => Response.json({ id: 100, state: "PENDING", commit_id: "reviewed-head" }),
+  ],
+  [
+    "a dismissed state",
+    () => Response.json({ id: 100, state: "DISMISSED", commit_id: "reviewed-head" }),
+  ],
+  [
+    "an unexpected approval",
+    () => Response.json({ id: 100, state: "APPROVED", commit_id: "reviewed-head" }),
+  ],
   ["a mismatched commit", () => Response.json({ id: 100, state: "COMMENTED", commit_id: "other" })],
   ["an ambiguous gateway failure", () => new Response(null, { status: 502 })],
-] as const)("a review with %s is not confirmed or submitted twice", async (_, reply) => {
+] as const)("the tool neither confirms nor retries a comment after %s", async (_, reply) => {
   const calls = fixture(freshPr, 200, false, reply);
   await expect(publish()).rejects.toThrow("Check review history");
   assert.lengthOf(
