@@ -61,7 +61,7 @@ const nextAction = {
   human_review_required: "A human must decide; do not merge.",
 } as const;
 
-export function statusLine(headSha: string, { status, reasons }: ReturnType<typeof decision>) {
+function statusLine(headSha: string, { status, reasons }: ReturnType<typeof decision>) {
   const why = reasons.length > 0 ? reasons.join(", ") : "none";
 
   return `Merge assessment: ${status} | head ${headSha} | reasons: ${why} | next: ${nextAction[status]}`;
