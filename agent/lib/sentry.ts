@@ -217,22 +217,6 @@ export function setupSentry({
   client.init();
 }
 
-export function captureRuntimeFailure(value: FailureMetadata): void {
-  if (!client) {
-    return;
-  }
-
-  const event = buildFailureEvent(value);
-
-  if (!event) {
-    return;
-  }
-
-  const scope = new Scope();
-  scope.setClient(client);
-  scope.captureEvent(event);
-}
-
 export function reportRuntimeFailure(value: FailureMetadata): void {
   const parsed = failure.safeParse(value);
 
@@ -250,7 +234,15 @@ export function reportRuntimeFailure(value: FailureMetadata): void {
     process.stderr.write(`${line}\n`);
   }
 
-  captureRuntimeFailure(record);
+  const event = client && buildFailureEvent(record);
+
+  if (!event) {
+    return;
+  }
+
+  const scope = new Scope();
+  scope.setClient(client);
+  scope.captureEvent(event);
 }
 
 export async function flushSentry(): Promise<void> {
