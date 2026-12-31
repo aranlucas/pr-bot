@@ -7,3 +7,7 @@ minimumReleaseAgeExclude:
 permissions:
   "@aranlucas/kit-skills@1.0.16":
     skills: true
+
+overrides:
+  # Sentry 11.29.0 uses glob for JavaScript and source-map discovery.
+  "@sentry/bundler-plugins@11.29.0>glob": "15.0.20"
