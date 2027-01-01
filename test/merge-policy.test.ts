@@ -132,6 +132,17 @@ const fixtureData = z.object({
   appSlug: z.string().default("patchling-pr"),
 });
 
+interface ParentComment {
+  id: string;
+}
+
+/** A bot review as the queue query returns it; `replyTo` marks the review GitHub makes for a reply. */
+function botReview(state: string, body: string, replyTo: ParentComment | null = null) {
+  return { state, body, commit: { oid: sha }, comments: { nodes: [{ replyTo }] } };
+}
+
+const threadReply = botReview("COMMENTED", "", { id: "PRRC_1" });
+
 beforeEach(async () => {
   vi.resetModules();
   mergeReviewedPullRequest = (await import("../agent/tools/merge-reviewed-pull-request.js"))
@@ -185,7 +196,7 @@ function fixture() {
     isDraft: false,
     mergeStateStatus: "BLOCKED",
     baseRefName: "main",
-    reviews: { nodes: [{ state: "APPROVED", commit: { oid: sha } }] },
+    reviews: { nodes: [botReview("APPROVED", "")] },
     baseRef: {
       branchProtectionRule: {
         requiresApprovingReviews: true,
@@ -328,7 +339,18 @@ function fixture() {
       assert.include(body.query, "query AutoMergeReadiness");
       assert.strictEqual(body.variables.botLogin, "patchling-pr[bot]");
 
-      return Promise.resolve(Response.json({ data: queueState }));
+      // GitHub returns only as many reviews as the query asks for.
+      const last = Number(/reviews\(last: (\d+)/u.exec(body.query)?.[1]);
+      const { pullRequest } = queueState.repository;
+      const reviews = { nodes: pullRequest.reviews.nodes.slice(-last) };
+
+      return Promise.resolve(
+        Response.json({
+          data: {
+            repository: { ...queueState.repository, pullRequest: { ...pullRequest, reviews } },
+          },
+        }),
+      );
     }
 
     if (path === "/repos/policy/app/pulls/42/reviews") {
@@ -970,6 +992,28 @@ test("queueing requires a published approval at the assessed head", async () => 
   const f = fixture();
   await recordAssessment.execute({ ...assessment }, ctx);
   f.queueState.repository.pullRequest.reviews.nodes[0].commit.oid = "older-head";
+  assert.deepInclude(await f.queue(), { status: "blocked" });
+  assert.deepEqual(f.mutations, []);
+});
+
+test("the bot's own thread replies after its approval do not stop queueing", async () => {
+  const f = fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  f.queueState.repository.pullRequest.reviews.nodes.push(threadReply, threadReply);
+
+  assert.deepInclude(await f.queue(), { status: "queued" });
+  assert.lengthOf(f.mutations, 1);
+});
+
+test.each([
+  { name: "a summary", review: botReview("COMMENTED", "Found a defect.") },
+  { name: "only inline findings", review: botReview("COMMENTED", "") },
+  { name: "a change request", review: botReview("CHANGES_REQUESTED", "Fix this.") },
+])("a later bot review with $name still stops queueing", async ({ review }) => {
+  const f = fixture();
+  await recordAssessment.execute({ ...assessment }, ctx);
+  f.queueState.repository.pullRequest.reviews.nodes.push(review, threadReply);
+
   assert.deepInclude(await f.queue(), { status: "blocked" });
   assert.deepEqual(f.mutations, []);
 });

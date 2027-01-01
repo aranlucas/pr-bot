@@ -17,7 +17,16 @@ const autoMergeState = z.object({
       mergeStateStatus: z.string(),
       baseRefName: z.string(),
       reviews: z.object({
-        nodes: z.array(z.object({ state: z.string(), commit: z.object({ oid: z.string() }) })),
+        nodes: z.array(
+          z.object({
+            state: z.string(),
+            body: z.string(),
+            commit: z.object({ oid: z.string() }),
+            comments: z.object({
+              nodes: z.array(z.object({ replyTo: z.object({ id: z.string() }).nullable() })),
+            }),
+          }),
+        ),
       }),
       baseRef: z
         .object({
@@ -51,7 +60,12 @@ function staleReview({ pullRequest: pr }: AutoMergeState, headSha: string): stri
     return "The PR head changed; review the new changes.";
   }
 
-  const review = pr.reviews.nodes.at(-1);
+  // GitHub wraps each thread reply in a COMMENTED review without a body, which
+  // does not replace an earlier approval.
+  const review = pr.reviews.nodes.findLast(
+    ({ state, body, comments }) =>
+      state !== "COMMENTED" || body !== "" || comments.nodes.some(({ replyTo }) => !replyTo),
+  );
 
   return review?.state === "APPROVED" && review.commit.oid === headSha
     ? undefined
@@ -159,7 +173,9 @@ export default defineTool({
             autoMergeAllowed
             pullRequest(number: $pullNumber) {
               id headRefOid state isDraft mergeStateStatus baseRefName
-              reviews(last: 1, author: $botLogin) { nodes { state commit { oid } } }
+              reviews(last: 50, author: $botLogin) { nodes {
+                state body commit { oid } comments(first: 1) { nodes { replyTo { id } } }
+              } }
               baseRef { branchProtectionRule {
                 requiresApprovingReviews dismissesStaleReviews requiredApprovingReviewCount
               } }

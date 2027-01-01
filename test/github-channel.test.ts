@@ -57,6 +57,8 @@ function prMentionEvent(association: string | null, text = "@aranlucas-pr-bot re
 }
 
 const submittedReview = {
+  id: 1,
+  body: "",
   user: { login: "patchling-pr[bot]" },
   commit_id: "head",
   state: "APPROVED",
@@ -199,13 +201,20 @@ function fixture() {
   return { dispatch, deliveries };
 }
 
-/** Replaces the /reviews reply; the returned spy counts those reads. */
-function stubReviews(reviews: unknown[]) {
+/**
+ * Replaces the /reviews reply, and the inline comments of each review in it;
+ * the returned spy counts reads of the list.
+ */
+function stubReviews(reviews: unknown[], comments: unknown[] = []) {
   const fetch = vi.mocked(globalThis.fetch).getMockImplementation();
   assert.ok(fetch);
   const read = vi.fn();
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
+
+    if (/\/reviews\/\d+\/comments$/u.test(url.pathname)) {
+      return Promise.resolve(Response.json(comments));
+    }
 
     if (!url.pathname.endsWith("/reviews")) {
       return fetch(input, init);
@@ -278,6 +287,7 @@ describe("native GitHub webhook integration", () => {
                   ...submittedReview,
                   user: { login: "fixture-pr[bot]" },
                   state: "COMMENTED",
+                  body: "Reviewed.",
                 },
               ]
             : [],
@@ -369,6 +379,30 @@ describe("native GitHub webhook integration", () => {
     await f.dispatch("pull_request", automaticEvent());
 
     assert.lengthOf(f.deliveries, 1);
+  });
+
+  // GitHub wraps every reply in a review of the current head, with no body.
+  const threadReply = { ...submittedReview, state: "COMMENTED" };
+
+  test("the bot's reply in a thread does not count as its review of the head", async () => {
+    const f = fixture();
+    stubReviews([threadReply], [{ id: 12, in_reply_to_id: 10 }]);
+
+    await f.dispatch("pull_request", automaticEvent());
+
+    assert.lengthOf(f.deliveries, 1);
+  });
+
+  test.each([
+    { name: "a summary", review: { ...threadReply, body: "Reviewed." }, comments: [] },
+    { name: "only inline findings", review: threadReply, comments: [{ id: 12 }] },
+  ])("a bot review with $name counts as its review of the head", async ({ review, comments }) => {
+    const f = fixture();
+    stubReviews([review], comments);
+
+    await f.dispatch("pull_request", automaticEvent());
+
+    assert.lengthOf(f.deliveries, 0);
   });
 
   test("duplicate detection reads subsequent pages and uses the signed installation", async () => {
@@ -651,6 +685,20 @@ describe("native GitHub webhook integration", () => {
 
     assert.strictEqual(response.status, 200);
     assert.lengthOf(f.deliveries, 0);
+  });
+
+  test("quoting an earlier mention does not run it again", async () => {
+    const f = fixture();
+    const quote = "> @aranlucas-pr-bot pause reviews";
+
+    await f.dispatch("issue_comment", prMentionEvent("OWNER", `${quote}\n\nNo need, merged soon.`));
+    assert.lengthOf(f.deliveries, 0);
+
+    await f.dispatch(
+      "issue_comment",
+      prMentionEvent("OWNER", `${quote}\n\n@aranlucas-pr-bot resume reviews`),
+    );
+    assert.lengthOf(f.deliveries, 1);
   });
 
   test("a mention can request a review on a paused PR", async () => {
