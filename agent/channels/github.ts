@@ -70,12 +70,23 @@ function inboundToken({ github, repository }: GitHubInboundContext): Promise<str
 
 const reviewPage = z.array(
   z.object({
+    id: z.number(),
+    body: z.string().nullish(),
     user: z.object({ login: z.string() }).nullable(),
     commit_id: z.string().nullable(),
     state: z.string(),
     submitted_at: z.string().nullable().optional(),
   }),
 );
+
+const reviewComments = z.array(z.object({ in_reply_to_id: z.number().nullish() }));
+
+const mentionPattern = new RegExp(`@${botName}(?=$|[^A-Za-z0-9_-])`, "iu");
+
+/** Whether the comment itself mentions the bot, not only text it quotes. */
+function mentionsBot(body: string): boolean {
+  return body.split("\n").some((line) => !/^ {0,3}>/u.test(line) && mentionPattern.test(line));
+}
 
 const replyText = z.object({
   kind: z.literal("text"),
@@ -117,7 +128,7 @@ export default githubChannel({
   },
   events: githubEvents,
   async onComment(ctx, comment) {
-    if (!new RegExp(`@${botName}(?=$|[^A-Za-z0-9_-])`, "iu").test(comment.body)) {
+    if (!mentionsBot(comment.body)) {
       return null;
     }
 
@@ -186,24 +197,43 @@ export default githubChannel({
 
     const botLogin = await githubBotLogin();
 
-    for await (const page of octokit.paginate.iterator(octokit.rest.pulls.listReviews, {
+    const target = {
       owner: ctx.repository.owner,
       repo: ctx.repository.name,
       pull_number: pr.pullRequestNumber,
+    };
+
+    // GitHub wraps each thread reply in a COMMENTED review of the current head,
+    // without a body. Answering a question there is not a review of that head.
+    const onlyReplies = async (review: z.infer<typeof reviewPage>[number]) => {
+      if (review.state !== "COMMENTED" || review.body) {
+        return false;
+      }
+
+      const { data } = await octokit.rest.pulls.listCommentsForReview({
+        ...target,
+        review_id: review.id,
+      });
+
+      return reviewComments.parse(data).every((comment) => Boolean(comment.in_reply_to_id));
+    };
+
+    for await (const page of octokit.paginate.iterator(octokit.rest.pulls.listReviews, {
+      ...target,
       per_page: 100,
       page: 1,
     })) {
-      const reviews = reviewPage.parse(page.data);
-
-      if (
-        reviews.some(
+      const completed = reviewPage
+        .parse(page.data)
+        .filter(
           (review) =>
             review.user?.login.toLowerCase() === botLogin &&
             review.commit_id === pr.headSha &&
             Boolean(review.submitted_at) &&
             ["APPROVED", "COMMENTED", "CHANGES_REQUESTED"].includes(review.state),
-        )
-      ) {
+        );
+
+      if ((await Promise.all(completed.map(onlyReplies))).includes(false)) {
         return null;
       }
     }
