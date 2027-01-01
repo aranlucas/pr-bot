@@ -12,10 +12,13 @@ Use the Node.js version in `.node-version` and the pnpm version in `package.json
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev                    # port 2000; varlock loads secrets from Infisical /pr-bot (.env.schema)
+pnpm dev                    # https://pr-bot.localhost proxies Eve on port 2000
                             # without Infisical access: NO_INFISICAL=true and put values in .env.local
 pnpm check                  # no secrets needed
 ```
+
+Varlock reads the `/pr-bot` folder in Infisical using [the environment schema](.env.schema).
+Use `PORTLESS=0 pnpm dev` when a local webhook tunnel connects to Eve directly.
 
 ## Use
 

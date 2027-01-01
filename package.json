@@ -5,7 +5,7 @@
   "description": "An Eve agent that reviews GitHub PRs, posts findings, and merges eligible changes",
   "type": "module",
   "scripts": {
-    "dev": "varlock run --inject vars -- eve dev",
+    "dev": "varlock run --inject vars -- portless run --app-port 2000 eve dev",
     "build": "eve build",
     "start": "varlock run --inject vars -- eve start",
     "typecheck": "tsc --noEmit",
@@ -43,6 +43,7 @@
     "oxfmt": "^0.85.0",
     "oxlint": "^1.100.0",
     "oxlint-tsgolint": "^7.1.2000",
+    "portless": "0.19.0",
     "typescript": "^7.1.2",
     "varlock": "^1.26.0",
     "vitest": "^5.1.2"
